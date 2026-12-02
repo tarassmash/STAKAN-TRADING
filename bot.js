@@ -6,14 +6,16 @@
 //  • ніколи не закриває в мінус, жодних маркет-ордерів, жодних стопів. Закриття тільки лімітками тейка.
 "use strict";
 
-const DEF = { sym: "", step: 1, usdt: 5, lev: 3 };
+// ГОТОВІ ПАРАМЕТРИ (змінюються тільки змінними на Railway): крок і тейк 1 %, плече 3, залог на ногу = 10 % балансу, монета — найрухливіша зі списку.
+const STEP = +process.env.STEP_PCT || 1, LEV = +process.env.LEVERAGE || 3, USDT_PCT = +process.env.USDT_PCT || 10, MIN_TURN = (+process.env.MIN_TURN_M || 30) * 1e6, REPICK_MIN = +process.env.REPICK_MIN || 15;
+const DEF = { sym: "", step: STEP, usdt: 5, lev: LEV };
 const SLIP = 0.2;   // лімітна ціна входу не далі 0.2 % за тригером
 
 function create(host) {
   const { bx, lsGet, lsSet, keys } = host;
   const now = () => Date.now(), sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const CFG = Object.assign({}, DEF, lsGet("an.cfg", {}));
-  if (+process.env.LEVERAGE > 0) CFG.lev = +process.env.LEVERAGE;
+  CFG.step = STEP; CFG.lev = LEV;
   const saveCfg = () => lsSet("an.cfg", CFG);
   let running = !!lsGet("an.run", false);
   const ST = Object.assign({ since: 0, realized: 0, closed: 0 }, lsGet("an.st", {}));
@@ -78,10 +80,28 @@ function create(host) {
   }
   const cancel = async (sym, id) => { try { await post("/v5/order/cancel", { category: "linear", symbol: sym, orderId: id }); } catch (e) { /* уже немає */ } };
 
+  // ---------------- авто: баланс -> залог, вибір найрухливішої монети ----------------
+  let accAt = 0, EQ = 0, pickedAt = lsGet("an.pickedAt", 0);
+  async function refreshAcc() {
+    if (now() - accAt < 30000) return; accAt = now();
+    try { const w = await priv("GET", "/v5/account/wallet-balance", { accountType: "UNIFIED" }); const a = (w.list || [])[0] || {}; EQ = +a.totalEquity || EQ; if (EQ > 0) CFG.usdt = Math.max(1, +(EQ * USDT_PCT / 100).toFixed(2)); } catch (e) { /* лишаю старе */ }
+  }
+  async function pickCoin() {
+    const t = await bx("/v5/market/tickers", { query: { category: "linear" } });
+    const mv = (x) => Math.max(Math.abs(+x.price24hPcnt || 0) * 100 / 4, +x.prevPrice1h > 0 ? Math.abs(+x.lastPrice / +x.prevPrice1h - 1) * 100 : 0);
+    const pool = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= MIN_TURN && +x.lastPrice > 0).sort((a, b) => mv(b) - mv(a));
+    if (!pool.length) return false;
+    const sym = pool[0].symbol; pickedAt = now(); lsSet("an.pickedAt", pickedAt);
+    if (sym !== CFG.sym) { CFG.sym = sym; saveCfg(); for (const c of Object.values(C)) c.levSet = false; log(`⭐ Автовибір монети: ${short(sym)} (найрухливіша: рух ${mv(pool[0]).toFixed(2)}%)`, "ok"); }
+    return true;
+  }
+
   // ---------------- один цикл (кожні 3 с) ----------------
   async function tick() {
     if (busy || !hasKeys()) return; busy = true;
     try {
+      await refreshAcc();
+      if (running && !CFG.sym) await pickCoin();
       const syms = [...new Set([CFG.sym, ...HELD].filter(Boolean))];
       if (!syms.length) { VIEW.rows = []; return; }
       const tk = await bx("/v5/market/tickers", { query: { category: "linear" } });
@@ -136,6 +156,10 @@ function create(host) {
             }
           }
         }
+        // ---- монета вільна (нема ні ноги, ні якорів-позицій) і давно вибрана — беру найрухливішу
+        if (running && mine && !legs.Buy && !legs.Sell && now() - pickedAt > REPICK_MIN * 60000) {
+          const old = CFG.sym; if (await pickCoin() && CFG.sym !== old) { for (const S of ["Buy", "Sell"]) for (const o of anchors[S]) await cancel(old, o.orderId); }
+        }
         // ---- дані для сторінки
         const up = anchors.Buy[0] ? +anchors.Buy[0].triggerPrice : null, dn = anchors.Sell[0] ? +anchors.Sell[0].triggerPrice : null;
         rows.push({ sym, last: c.last, up, dn, hi: 0, lo: 0, pos: ["Buy", "Sell"].filter(S => legs[S]).map(S => ({ side: S, size: legs[S].size, avg: legs[S].avg, upnl: legs[S].upnl, exit: exits[S][0] ? +exits[S][0].price : legs[S].avg * (1 + (S === "Buy" ? 1 : -1) * CFG.step / 100), lock: null, beOn: false, trail: null })) });
@@ -169,15 +193,13 @@ function create(host) {
     for (const c of Object.values(C)) c.levSet = false;
     saveCfg();
   }
-  async function start(o) {
-    setCfg(o);
+  async function start() {
     if (!hasKeys()) return "Немає BYBIT_API_KEY / BYBIT_API_SECRET у Railway → Variables";
-    if (!CFG.sym) return "Введи монету, наприклад SAHARA";
-    try { await inst(CFG.sym); } catch (e) { return e.message; }
+    try { await refreshAcc(); if (!CFG.sym) await pickCoin(); if (!CFG.sym) return "Не знайшов монету для торгівлі"; await inst(CFG.sym); } catch (e) { return e.message; }
     running = true; lsSet("an.run", true);
     if (!ST.since) { ST.since = now(); saveSt(); }
     HELD.add(CFG.sym); saveHeld();
-    log(`СТАРТ: ${short(CFG.sym)} · якорі ±${CFG.step}% · тейк ${CFG.step}% · залог ${CFG.usdt} USDT × плече ${CFG.lev}`, "ok");
+    log(`СТАРТ (авто): ${short(CFG.sym)} · якорі ±${CFG.step}% · тейк ${CFG.step}% · залог ${CFG.usdt} USDT (${USDT_PCT}% балансу) × плече ${CFG.lev}`, "ok");
     tick().catch(() => {});
     return "Запущено: " + short(CFG.sym);
   }
@@ -195,7 +217,7 @@ function create(host) {
       pnl: { since: ST.since, realized: ST.realized || 0, unreal: +unreal.toFixed(4), total: +((ST.realized || 0) + unreal).toFixed(4), closed: ST.closed || 0 }, log: LOG.slice(0, 60) };
   }
   timer = setInterval(() => { tick().catch(() => {}); }, 3000);
-  return { start, stop, setCfg, view };
+  return { start, stop, setCfg: () => {}, view };
 }
 
 module.exports = { create };

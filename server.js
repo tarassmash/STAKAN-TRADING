@@ -112,6 +112,7 @@ async function act(b) {
   if (what === "stop") return await BOT.stop();
   if (what === "reset") return BOT.resetStats();
   if (what === "oiOn") { const on = !BOT.view().cfg.oiOn; BOT.setCfg({ oiOn: on }); return on ? "📉 Пробой только когда открытый интерес монеты растёт" : "📉 Фильтр OI выключен"; }
+  if (what === "pick") return BOT.setPick(b.sym);
   if (what === "turbo") return BOT.setTurbo(!BOT.view().cfg.turbo);
   if (what === "test") { await bx("/v5/market/time"); if (!HAS_KEYS) return "Public OK (нет ключей — только сигналы)"; await refreshAccount(); if (ACC.err) throw new Error(ACC.err); return `Связь OK · баланс ${(ACC.equity || 0).toFixed(2)} USDT, свободно ${(ACC.available || 0).toFixed(2)}`; }
   return "неизвестная команда";

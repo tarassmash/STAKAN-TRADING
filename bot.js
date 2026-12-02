@@ -104,6 +104,8 @@ function create(host) {
       const mv = (x) => Math.max(Math.abs(+x.price24hPcnt || 0) * 100 / 4, +x.prevPrice1h > 0 ? Math.abs(+x.lastPrice / +x.prevPrice1h - 1) * 100 : 0);
       const pool = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= CFG.minTurn * 1e6 && +x.lastPrice > 0)
         .sort((a, b) => mv(b) - mv(a)).slice(0, Math.max(10, Math.round(CFG.maxCand)));
+      const PICK = CFG.pickSym || "";   // режим одной монеты: торгую только выбранную
+      if (PICK && !pool.some(x => x.symbol === PICK)) { const px = (t.list || []).find(x => x.symbol === PICK && +x.lastPrice > 0); if (px) pool.push(px); else log(`Выбранная монета ${PICK} не найдена на бирже`, "err"); }
       const out = [];
       for (let i = 0; i < pool.length; i += 10) {
         const part = await Promise.all(pool.slice(i, i + 10).map(async (x) => {
@@ -125,6 +127,7 @@ function create(host) {
       const oiOK = (x) => !CFG.oiOn || (x.oi != null && x.oi > 0 && x.oi >= Math.max(0, CFG.oiPct || 0));
       const blockedOI = [];
       const good = out.filter(x => {
+        if (PICK) { if (x.sym !== PICK) return false; if (x.last >= x.hi || x.last <= x.lo || x.range < 0.3) return false; if (!oiOK(x)) { blockedOI.push(short(x.sym) + (x.oi == null ? " (нет OI)" : ` OI ${x.oi >= 0 ? "+" : ""}${x.oi.toFixed(2)}%`)); return false; } return true; }   // выбранную монету не режу по волатильности/диапазону
         if (x.atr < CFG.minAtr) return false;
         if (x.range < CFG.minRange || x.range > CFG.maxRange) return false;
         if (x.last >= x.hi || x.last <= x.lo) return false;
@@ -135,7 +138,7 @@ function create(host) {
       if (isLive()) await account();
       turboGuard(ACC.eq);
       // сколько монет держать «на взводе»: до maxCoins, пока открытых позиций меньше maxPos и хватает свободной маржи
-      const slots = Math.max(0, Math.round(CFG.maxPos) - ourOpen());
+      const slots = PICK ? 1 : Math.max(0, Math.round(CFG.maxPos) - ourOpen());   // одна монета: лимит позиций на других её не касается
       const money = !isLive() || ACC.avail >= CFG.usdt * 1.1;
       const want = slots > 0 && money ? good.filter(x => !posOf(x.sym).length && !BUSY_SYMS.has(x.sym)).slice(0, Math.round(CFG.maxCoins)) : [];
       if (!money && !scan.noMoney) log(`Свободной маржи ${ACC.avail.toFixed(2)} USDT меньше залога на сделку ${CFG.usdt} — новые пробои не ставлю`, "err");
@@ -144,7 +147,8 @@ function create(host) {
       scan.full = !slots;
       const next = want.map(x => x.sym), removed = ARMED.filter(s => !next.includes(s)), added = next.filter(s => !ARMED.includes(s));
       ARMED = next;
-      CAND = out.sort((a, b) => b.atr - a.atr).slice(0, 15).map(x => ({ sym: x.sym, range: x.range, atr: x.atr, hi: x.hi, lo: x.lo, last: x.last, ch1h: x.ch1h, oi: x.oi, turn: x.turn, armed: next.includes(x.sym), why: next.includes(x.sym) ? "" : x.atr < CFG.minAtr ? "спокойная" : x.range < CFG.minRange ? "узкий" : x.range > CFG.maxRange ? "широкий" : (x.last >= x.hi || x.last <= x.lo) ? "уже вне" : !oiOK(x) ? "OI" : posOf(x.sym).length ? "позиция" : "лимит" }));
+      const topC = out.sort((a, b) => b.atr - a.atr).slice(0, 15); if (PICK && !topC.some(x => x.sym === PICK)) { const px = out.find(x => x.sym === PICK); if (px) topC.unshift(px); }
+      CAND = topC.map(x => ({ sym: x.sym, range: x.range, atr: x.atr, hi: x.hi, lo: x.lo, last: x.last, ch1h: x.ch1h, oi: x.oi, turn: x.turn, armed: next.includes(x.sym), why: next.includes(x.sym) ? "" : PICK && x.sym !== PICK ? "не выбрана" : PICK ? (posOf(x.sym).length ? "позиция" : (x.last >= x.hi || x.last <= x.lo) ? "уже вне" : x.range < 0.3 ? "узкий" : !oiOK(x) ? "OI" : "лимит") : x.atr < CFG.minAtr ? "спокойная" : x.range < CFG.minRange ? "узкий" : x.range > CFG.maxRange ? "широкий" : (x.last >= x.hi || x.last <= x.lo) ? "уже вне" : !oiOK(x) ? "OI" : posOf(x.sym).length ? "позиция" : "лимит" }));
       STAT.scans++; lastScanAt = now(); saveStat();
       jlog("scan", { eq: ACC.eq, armed: next, open: Object.keys(TRADES), top: out.slice(0, 10).map(x => [x.sym, +x.range.toFixed(2), +x.atr.toFixed(2), +x.ch1h.toFixed(2)]) });
       if (added.length || removed.length) log(`Скан: на взводе ${next.length} монет → ${next.map(short).join(", ") || "—"}${added.length ? " · + " + added.map(short).join(", ") : ""}${removed.length ? " · − " + removed.map(short).join(", ") : ""}`, "ok");
@@ -368,6 +372,14 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     let sum = 0; for (let t = CFG.turboFrom; t <= now() + 864e5; t += 864e5) { const d = readDay(dayOf(t)); if (d) for (const x of d.trades) if ((x.close || 0) >= CFG.turboFrom) sum += +x.pnl || 0; }
     return +sum.toFixed(4);
   }
+  function setPick(sym) {
+    sym = String(sym || "").toUpperCase();
+    if (sym && !/^[A-Z0-9]{2,24}USDT$/.test(sym)) return "Неверная монета";
+    CFG.pickSym = sym; saveCfg(); jlog("cfg", { changed: ["pickSym"], pickSym: sym });
+    log(sym ? `⭐ Режим одной монеты: торгую только ${short(sym)} — пробои остальных сняты (открытые позиции по ним веду до выхода)` : "⭐ Режим одной монеты выключен — снова много монет", "ok");
+    scan.oiLogged = null; if (running) setTimeout(() => { scan().catch(() => {}); }, 500);
+    return sym ? "⭐ Торгую только " + short(sym) : "Режим одной монеты выключен";
+  }
   function setTurbo(on, why) {
     if (on) return "⚡ Турбо убрано из этой версии";   // турбо отключено: только обычные настройки
     if (!!on === !!CFG.turbo) return CFG.turbo ? "⚡ Турбо уже ВКЛ" : "⚡ Турбо уже ВЫКЛ";
@@ -459,6 +471,6 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     if (running) log("Сервер перезапущен — бот продолжает торговать пробои", "ok");
     schedule(); if (running) scan().catch(() => {});
   })();
-  return { start, stop, setCfg, setTurbo, resetStats, view, days, journalPath };
+  return { start, stop, setCfg, setTurbo, setPick, resetStats, view, days, journalPath };
 }
 module.exports = { create };

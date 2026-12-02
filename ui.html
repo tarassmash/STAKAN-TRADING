@@ -117,13 +117,8 @@
           <span id="cLive" class="badge">нет связи</span></div>
       </div>
       <div class="stats" id="cStats" style="margin-bottom:6px"></div>
-      <div style="display:grid;grid-template-columns:1fr 210px;gap:10px" id="cGrid">
-        <div><canvas id="cv" style="width:100%;height:340px;display:block;background:#0d1117;border:1px solid var(--border);border-radius:8px"></canvas>
-          <div class="note" id="cLegend" style="margin-top:4px">—</div></div>
-        <div style="min-width:0">
-          <div class="tbl" style="font-size:.75rem"><table id="cBook"></table></div>
-        </div>
-      </div>
+      <div><canvas id="cv" style="width:100%;height:62vh;min-height:420px;display:block;background:#0d1117;border:1px solid var(--border);border-radius:8px"></canvas>
+        <div class="note" id="cLegend" style="margin-top:4px">—</div></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px">
         <div><h2>Мои ордера и позиция</h2><div class="tbl"><table id="cOrd"></table></div></div>
         <div><h2>Лента сделок</h2><div class="tbl" style="max-height:170px;overflow-y:auto"><table id="cTape"></table></div></div>
@@ -249,7 +244,7 @@ load(); setInterval(load, 2000); loadDays(); setInterval(loadDays, 30000);
   const fx = (v, d) => v == null || !Number.isFinite(+v) ? "—" : (+v).toFixed(d == null ? 6 : d).replace(/\.?0+$/, "");
   const cv = $("cv"), ctx = cv.getContext("2d");
   let sym = "", ws = null, tf = 1, TR = [], C = [], BOOK = { b: new Map(), a: new Map() }, T = {}, tick = 0, alive = 0, hb = 0;
-  const WIN = 90;   // свечей на экране
+  const WIN = 140;   // свечей на экране
   document.querySelectorAll(".cTf").forEach(b => { b.onclick = () => { tf = +b.dataset.s; rebuild(); mark(); }; });
   const mark = () => document.querySelectorAll(".cTf").forEach(b => b.classList.toggle("on", +b.dataset.s === tf)); mark();
 
@@ -345,9 +340,6 @@ load(); setInterval(load, 2000); loadDays(); setInterval(loadDays, 30000);
     $("cStats").innerHTML = `<span>макс 24ч <b>${fx(T.highPrice24h)}</b></span><span>мин 24ч <b>${fx(T.lowPrice24h)}</b></span><span>оборот <b>${T.turnover24h ? (T.turnover24h / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
       + `<span>фандинг <b>${T.fundingRate != null && T.fundingRate !== "" ? (T.fundingRate * 100).toFixed(4) + "%" : "—"}</b></span><span>OI <b>${T.openInterestValue ? (T.openInterestValue / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
       + `<span>mark <b>${fx(T.markPrice)}</b></span><span>спред <b>${sp == null ? "—" : sp.toFixed(3) + "%"}</b></span>`;
-    const A = [...BOOK.a.entries()].sort((a, b) => a[0] - b[0]).slice(0, 10).reverse(), B = [...BOOK.b.entries()].sort((a, b) => b[0] - a[0]).slice(0, 10);
-    const mx = Math.max(1, ...A.map(x => x[1]), ...B.map(x => x[1])), row = (x, c) => `<tr><td style="color:${c}">${x[0]}</td><td style="background:linear-gradient(to left,${c}33 ${x[1] / mx * 100}%,transparent 0)">${+x[1].toFixed(0)}</td></tr>`;
-    $("cBook").innerHTML = '<thead><tr><th>Стакан</th><th>Объём</th></tr></thead>' + A.map(x => row(x, "#f6465d")).join("") + `<tr><td colspan="2" style="text-align:center"><b>${fx(T.lastPrice || last, 8)}</b></td></tr>` + B.map(x => row(x, "#0ecb81")).join("");
     $("cTape").innerHTML = TR.slice(-40).reverse().map(x => `<tr><td class="mut">${new Date(x.ts).toLocaleTimeString("ru-RU")}</td><td class="${x.side === "Buy" ? "up" : "dn"}">${x.px}</td><td>${x.qty}</td></tr>`).join("");
     const r = S && S.bot && S.bot.rows.find(x => x.sym === sym), o = [];
     if (r) {

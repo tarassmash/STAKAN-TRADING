@@ -21,6 +21,8 @@ const MEGA_ARM = +process.env.MEGA_ARM_PCT || 0.2;                  // мікр�
 const MEGA_BACK = +process.env.MEGA_BACK_PCT || 0.1;                // ...і виходить, коли ціна відкотилась від піку на 0.1% (але не нижче входу + комісії)
 const HEDGE_ON = process.env.HEDGE !== "0";                          // ХЕДЖ-ФЛІП: при відкритій позиції друга сторона стоїть біля ціни і відкриється на зміні тренду (HEDGE=0 вимикає)
 const FLIP_GAP = +process.env.FLIP_GAP_PCT || 0.1;                  // відстань ордера розвороту від ціни, % (чим менше — тим чутливіше)
+const STAND_ON = process.env.STAND !== "0";                         // ПОСТІЙНА лімітка виходу: щойно позиція відкрилась — reduce-only ліміт на ВЕСЬ обсяг вже стоїть (STAND=0 вимикає)
+const STAND_TP = +process.env.STAND_TP_PCT || 0.3;                  // ціль постійної лімітки: +0.3% від входу (мінімум у плюс після комісій)
 const FOLLOW_GAP = +process.env.FOLLOW_GAP_PCT || (MEGA ? 0.15 : 0.3);            // відстань від ціни до ордера пробою, %
 const TURBO_LOSS_PCT = 3;   // турбо выключается само при минусе 3 % депозита с момента включения
 const NUMS = ["usdt", "lev", "maxPos", "maxCoins", "minTurn", "maxCand", "lookback", "buf", "entrySlip", "minRange", "maxRange", "minAtr", "stopBuf", "trailStart", "trailGap", "oiPct"];
@@ -296,6 +298,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
       tr.protected = true; saveTrades();
       try { await post("/v5/position/trading-stop", { category: "linear", symbol: p.sym, tpslMode: "Full", stopLoss: "0", positionIdx: p.idx }); } catch (e) { /* стопа и не было */ }
       log(`${short(p.sym)}: «только в плюс», стопа нет. План выхода: с +${BE_ARM}% — защита (выход не ниже +${BE_LOCK}%); с +${CFG.trailStart}% — трейлинг, отступ = большее из ${CFG.trailGap}% и ${Math.round(TRAIL_RATIO * 100)}% набранного хода${EMERGENCY > 0 ? " · аварийный выход при −" + EMERGENCY + "%" : ""}. Выход всегда лимиткой.`, "info");
+      if (STAND_ON) await standExit(p, tr);   // одразу ставлю лімітку виходу на весь обсяг
       return;
     }
     const sl = rnd(level * (1 - d * CFG.stopBuf / 100), i.tick, L ? "down" : "up");
@@ -314,8 +317,25 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
       if (tr.tries >= 3) { tr.protected = true; saveTrades(); }
     }
   }
+  // ПОСТІЙНА лімітка виходу на весь обсяг: стоїть на біржі з моменту входу; обсяг підлаштовується, якщо вхід виконався частинами
+  async function standExit(p, tr) {
+    if (tr.standErrAt && now() - tr.standErrAt < 10000) return;
+    const i = await inst(p.sym), L = p.side === "Buy", d = L ? 1 : -1;
+    const price = rnd(tr.entry * (1 + d * STAND_TP / 100), i.tick, L ? "up" : "down");
+    try {
+      const r = await post("/v5/order/create", { category: "linear", symbol: p.sym, side: L ? "Sell" : "Buy", orderType: "Limit", qty: String(p.size), price, timeInForce: "GTC", reduceOnly: true, positionIdx: p.idx, orderLinkId: "bo_s" + now() + Math.floor(Math.random() * 1e4) });
+      tr.exitId = r.orderId; tr.exitPx = +price; tr.standing = true; tr.standQty = p.size; tr.standErrAt = 0; saveTrades();
+      if (!tr.standLogged) { tr.standLogged = true; log(`${short(p.sym)}: 📌 постійна лімітка виходу ${L ? "SELL" : "BUY"} ${p.size} @ ${price} (+${STAND_TP}% від входу) — на весь обсяг, стоїть на біржі`, "ok"); }
+    } catch (e) { tr.standErrAt = now(); log(`${short(p.sym)}: постійна лімітка виходу: ${e.message}`, "err"); }
+  }
+  async function standSync(p, tr) {   // обсяг позиції змінився (частковий вхід) — лімітка на весь новий обсяг
+    if (!tr.standing || !tr.exitId || tr.standQty === p.size) return;
+    try { await post("/v5/order/amend", { category: "linear", symbol: p.sym, orderId: tr.exitId, qty: String(p.size) }); tr.standQty = p.size; saveTrades(); }
+    catch (e) { tr.exitId = null; tr.standing = false; saveTrades(); }   // виконалась / знята — на наступному кроці поставлю знову
+  }
   // выход ЛИМИТКОЙ reduce-only по текущей цене; не исполнилась — каждые 3 с переставляется за ценой
   async function exitLimit(p, tr, why) {
+    tr.standing = false;   // далі ордер веде exitLimit (захист плюса / трейлінг / розворот) — той самий ордер переставляється за ціною
     const i = await inst(p.sym), L = p.side === "Buy", px = coin(p.sym).last || p.mark;
     let target = px;
     if (PLUS_ONLY() && why !== "аварийный") { const floor = tr.entry * (1 + (L ? 1 : -1) * (tr.beOn ? Math.max(MIN_PLUS, BE_LOCK) : MIN_PLUS) / 100); target = L ? Math.max(px, floor) : Math.min(px, floor); }   // лимитка выхода не хуже входа + комиссии
@@ -336,20 +356,22 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     const L = p.side === "Buy", d = L ? 1 : -1, px = coin(p.sym).last || p.mark; if (!px) return;
     const best = L ? tr.maxPx : tr.minPx;
     const run = d * (best / tr.entry - 1) * 100;   // лучший ход в плюс от входа, %
-    if (MEGA && PLUS_ONLY() && !tr.exitId) {   // мега-турбо: мікро-тейк і швидка реакція на розворот — завжди лімітками і тільки в плюс
+    if (STAND_ON && PLUS_ONLY() && !tr.exitWhy) { if (!tr.exitId) await standExit(p, tr); else await standSync(p, tr); }
+    const free = !tr.exitId || tr.standing;   // свободний для рішення про вихід: ордера нема або це лише постійна лімітка
+    if (MEGA && PLUS_ONLY() && free) {   // мега-турбо: мікро-тейк і швидка реакція на розворот — завжди лімітками і тільки в плюс
       const gain = d * (px / tr.entry - 1) * 100, back = d * (px / best - 1) * 100;
       if (gain >= MEGA_TP) { tr.exitWhy = "микро-тейк"; return exitLimit(p, tr, "микро-тейк"); }
       if (run >= MEGA_ARM && back <= -MEGA_BACK && gain >= MIN_PLUS) { tr.exitWhy = "разворот"; return exitLimit(p, tr, "разворот"); }
     }
     if (PLUS_ONLY() && !tr.beOn && run >= BE_ARM) { tr.beOn = true; saveTrades(); log(`${short(p.sym)}: 🔒 +${run.toFixed(2)}% — защита плюса: выйду не ниже +${BE_LOCK}% от входа (${fmt(tr.entry * (1 + d * BE_LOCK / 100))}), дальше трейлинг с +${CFG.trailStart}%`, "ok"); }
-    if (tr.beOn && !tr.exitId) { const lock = tr.entry * (1 + d * BE_LOCK / 100); if (L ? px <= lock : px >= lock) { tr.exitWhy = "защита плюса"; return exitLimit(p, tr, "защита плюса"); } }
+    if (tr.beOn && free) { const lock = tr.entry * (1 + d * BE_LOCK / 100); if (L ? px <= lock : px >= lock) { tr.exitWhy = "защита плюса"; return exitLimit(p, tr, "защита плюса"); } }
     if (!tr.trailOn && d * (best / tr.entry - 1) * 100 >= CFG.trailStart) { tr.trailOn = true; saveTrades(); log(`${short(p.sym)}: 🎯 трейлинг включён: ${L ? "максимум" : "минимум"} ${fmt(best)} (+${CFG.trailStart}% от входа), выход на откате ${CFG.trailGap}% — лимиткой`, "ok"); }
     if (tr.trailOn) { const gap = Math.max(CFG.trailGap, run * TRAIL_RATIO); tr.trailGap = +gap.toFixed(2); tr.trailLvl = best * (1 - d * gap / 100); if (PLUS_ONLY()) { const lock = tr.entry * (1 + d * BE_LOCK / 100); tr.trailLvl = L ? Math.max(tr.trailLvl, lock) : Math.min(tr.trailLvl, lock); } }   // отступ растёт с ходом: тренд не режем рано, но отдаём не больше доли хода
     if (PLUS_ONLY()) {
       if (p.sl > 0 && !tr.slCleared) { tr.slCleared = true; saveTrades(); try { await post("/v5/position/trading-stop", { category: "linear", symbol: p.sym, tpslMode: "Full", stopLoss: "0", positionIdx: p.idx }); log(`${short(p.sym)}: старый стоп на бирже снят — закрываю только в плюс`, "info"); } catch (e) { /* уже нет */ } }
       if (EMERGENCY > 0 && d * (px / tr.entry - 1) * 100 <= -EMERGENCY) { tr.exitWhy = "аварийный"; return exitLimit(p, tr, "аварийный"); }
     }
-    if (tr.exitId) return exitLimit(p, tr, tr.exitWhy || "выход");
+    if (tr.exitId && !tr.standing) return exitLimit(p, tr, tr.exitWhy || "выход");
     if (tr.trailOn && (L ? px <= tr.trailLvl : px >= tr.trailLvl)) { tr.exitWhy = "трейлинг"; return exitLimit(p, tr, "трейлинг"); }
     if (PLUS_ONLY()) return;
     if (tr.sl && (L ? px <= tr.slLim : px >= tr.slLim)) {   // цена ушла дальше лимита стопа — стоп-лимит может не исполниться, догоняю лимиткой

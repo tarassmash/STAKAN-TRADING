@@ -106,17 +106,10 @@ function state() {
 }
 async function act(b) {
   const what = String(b.what || "");
-  if (b.cfg && typeof b.cfg === "object") BOT.setCfg(b.cfg);   // the page sends its settings with every command
-  if (what === "save") return "Сохранено";
-  if (what === "start") return await BOT.start();
+  if (what === "start") return await BOT.start(b.cfg);
   if (what === "stop") return await BOT.stop();
-  if (what === "reset") return BOT.resetStats();
-  if (what === "defaults") return BOT.resetCfg();
-  if (what === "oiOn") { const on = !BOT.view().cfg.oiOn; BOT.setCfg({ oiOn: on }); return on ? "📉 Пробой только когда открытый интерес монеты растёт" : "📉 Фильтр OI выключен"; }
-  if (what === "pick") return BOT.setPick(b.sym);
-  if (what === "turbo") return BOT.setTurbo(!BOT.view().cfg.turbo);
-  if (what === "test") { await bx("/v5/market/time"); if (!HAS_KEYS) return "Public OK (нет ключей — только сигналы)"; await refreshAccount(); if (ACC.err) throw new Error(ACC.err); return `Связь OK · баланс ${(ACC.equity || 0).toFixed(2)} USDT, свободно ${(ACC.available || 0).toFixed(2)}`; }
-  return "неизвестная команда";
+  if (what === "save") { BOT.setCfg(b.cfg); return "Збережено"; }
+  return "невідома команда";
 }
 
 // ---------------- web ----------------
@@ -138,13 +131,6 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/healthz") return json(200, { ok: true });
     if (!authorised(req)) { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="Shukin Breakout"' }); return res.end("Потрібен пароль (UI_PASSWORD)"); }
     if (url.pathname === "/api/state") return json(200, state());
-    if (url.pathname === "/api/days") return json(200, { days: BOT.days() });
-    if (url.pathname === "/api/journal") {   // the detailed journal of a day: one JSON per line
-      const f = BOT.journalPath(String(url.searchParams.get("day") || ""));
-      if (!f || !fs.existsSync(f)) return json(404, { error: "нет журнала" });
-      res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Content-Disposition": `attachment; filename="journal-${path.basename(f)}"` });
-      return fs.createReadStream(f).pipe(res);
-    }
     if (req.method === "POST" && url.pathname.startsWith("/api/")) {
       if (!PASSWORD) return json(200, { error: "Задайте UI_PASSWORD у Railway → Variables, щоб керувати ботом зі сторінки" });
       const b = await readBody(req);

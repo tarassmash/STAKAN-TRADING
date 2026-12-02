@@ -1,244 +1,105 @@
 <!doctype html>
-<html lang="ru">
+<html lang="uk">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Щукин · пробои 24/7</title>
+<title>Щукін · якорі на пробій</title>
 <style>
-  :root { --bg:#0b0e11; --panel:#12161c; --border:#2b3139; --text:#eaecef; --muted:#848e9c; --green:#0ecb81; --red:#f6465d; --yellow:#f0b90b; --violet:#a855f7; }
-  * { box-sizing: border-box; }
+  :root { --bg:#0b0e11; --panel:#12161c; --border:#2b3139; --text:#eaecef; --muted:#848e9c; --green:#0ecb81; --red:#f6465d; --yellow:#f0b90b; }
+  * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
   header { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid var(--border); }
   h1 { margin:0; font-size:1.1rem; } h1 span { color:var(--yellow); }
   .badge { padding:3px 10px; border-radius:999px; font-size:.75rem; border:1px solid var(--border); color:var(--muted); }
-  .badge.on { color:var(--green); border-color:var(--green); } .badge.live { color:var(--red); border-color:var(--red); }
-  .wrap { display:grid; grid-template-columns:320px 1fr; gap:16px; padding:16px; }
-  @media (max-width:860px) { .wrap { grid-template-columns:1fr; } }
+  .badge.on { color:var(--green); border-color:var(--green); }
+  .wrap { max-width:1100px; margin:0 auto; padding:14px; display:flex; flex-direction:column; gap:14px; }
   .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
-  h2 { font-size:.72rem; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:14px 0 8px; } h2:first-child { margin-top:0; }
-  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:7px; }
-  .row label { color:var(--muted); font-size:.85rem; }
-  input[type=number] { width:110px; background:#0d1117; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 8px; font:inherit; }
-  .btn { width:100%; padding:11px; border-radius:8px; border:0; font-weight:700; font-size:.95rem; cursor:pointer; margin-top:6px; }
-  .btn:disabled { opacity:.5; cursor:default; }
-  .start { background:linear-gradient(135deg,#0ecb81,#f0b90b); color:#000; }
-  .stop { background:#2b3139; color:var(--text); }
-  .sec { background:transparent; border:1px solid var(--border); color:var(--muted); font-weight:500; }
-  .note { font-size:.75rem; color:var(--muted); margin-top:6px; }
-  .warn { color:var(--yellow); }
-  table { width:100%; border-collapse:collapse; font-size:.82rem; font-variant-numeric:tabular-nums; }
-  th, td { text-align:right; padding:6px 8px; border-bottom:1px solid rgba(255,255,255,.05); white-space:nowrap; }
-  th:first-child, td:first-child { text-align:left; }
-  th { color:var(--muted); font-weight:500; font-size:.72rem; text-transform:uppercase; letter-spacing:.04em; }
-  .tbl { overflow-x:auto; }
+  .ctl { display:grid; grid-template-columns:2fr 1fr 1fr 1fr; gap:10px; align-items:end; }
+  @media (max-width:700px) { .ctl { grid-template-columns:1fr 1fr; } }
+  label { display:block; color:var(--muted); font-size:.75rem; margin-bottom:3px; }
+  input { width:100%; background:#0d1117; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:9px 10px; font:inherit; }
+  .btn { width:100%; padding:13px; border-radius:8px; border:0; font-weight:800; font-size:1rem; cursor:pointer; margin-top:12px; background:linear-gradient(135deg,#0ecb81,#f0b90b); color:#000; }
+  .btn.stop { background:#f6465d; color:#fff; } .btn:disabled { opacity:.5; }
+  .stats { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:.85rem; color:var(--muted); margin-top:10px; } .stats b { color:var(--text); }
   .up { color:var(--green); } .dn { color:var(--red); } .mut { color:var(--muted); }
-  .stats { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:.85rem; margin-bottom:10px; color:var(--muted); }
-  .stats b { color:var(--text); }
-  .log { height:300px; overflow-y:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:8px; }
+  table { width:100%; border-collapse:collapse; font-size:.82rem; font-variant-numeric:tabular-nums; } td, th { text-align:right; padding:5px 8px; border-bottom:1px solid rgba(255,255,255,.05); white-space:nowrap; } td:first-child, th:first-child { text-align:left; }
+  h2 { font-size:.72rem; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:12px 0 6px; }
+  .log { height:170px; overflow-y:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:8px; }
   .log .ok { color:var(--green); } .log .err { color:var(--red); } .log .info { color:var(--muted); }
-  .pnl { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; }
-  @media (max-width:640px) { .pnl { grid-template-columns:1fr; } }
-  .pnl .box { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
-  .pnl .box.pos { border-color:rgba(14,203,129,.55); background:rgba(14,203,129,.07); }
-  .pnl .box.neg { border-color:rgba(246,70,93,.55); background:rgba(246,70,93,.07); }
-  .pnl .k { font-size:.72rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
-  .pnl .v { font-size:1.9rem; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.2; margin-top:4px; }
-  .pnl .s { font-size:.75rem; color:var(--muted); margin-top:2px; }
-  @media (max-width:760px) { #cGrid { grid-template-columns:1fr !important; } }
-  .cTf.on { color:var(--yellow); border-color:var(--yellow); }
-  .main { display:flex; flex-direction:column; gap:16px; min-width:0; }
+  .tbl { overflow-x:auto; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Щукин · <span>пробои</span> в обе стороны <small style="font-size:.7rem;color:var(--muted);font-weight:400">· сервер 24/7</small></h1>
-  <div style="display:flex;gap:8px"><span class="badge" id="modeBadge">СИГНАЛЫ</span><span class="badge" id="runBadge">СТОП</span></div>
+  <h1>Щукін · <span>якорі на пробій</span></h1>
+  <div style="display:flex;gap:8px"><span class="badge" id="keys">—</span><span class="badge" id="runBadge">СТОП</span></div>
 </header>
-
 <div class="wrap">
-  <aside class="panel">
-    <h2>Bybit · сервер</h2>
-    <div class="note" id="keysInfo" style="margin:0 0 8px">—</div>
-    <div class="row"><label>Баланс USDT</label><b id="equity">—</b></div>
-    <div class="row"><label class="warn">LIVE — реальные ордера</label><input type="checkbox" id="live" /></div>
-    <button class="btn sec" id="testBtn">Проверить связь</button>
-
-    <div style="display:none"><h2>⚡ Турбо</h2>
-    <button class="btn sec" id="turboBtn" style="margin-top:0">⚡ Турбо: ВЫКЛ</button>
-    <div class="note" id="turboInfo">—</div></div>   <!-- турбо убрано -->
-
-    <h2>Фильтр</h2>
-    <button class="btn sec" id="oiBtn" style="margin-top:0">📉 Пробой только при росте OI: ВЫКЛ</button>
-    <div class="row"><label title="На сколько % открытый интерес монеты должен вырасти за 15 мин. 0 = любой рост">Рост OI за 15 мин, % (0 = любой)</label><input type="number" id="oiPct" min="0" max="50" step="0.1" /></div>
-    <div class="note" id="oiInfo">—</div>
-
-    <h2>Монеты</h2>
-    <div class="row"><label>Монет на взводе максимум</label><input type="number" id="maxCoins" min="1" max="40" step="1" /></div>
-    <div class="row"><label>Открытых позиций максимум</label><input type="number" id="maxPos" min="1" max="30" step="1" /></div>
-    <div class="row"><label>Оборот за 24ч от, млн $</label><input type="number" id="minTurn" min="0" step="1" /></div>
-    <div class="row"><label>Проверять кандидатов</label><input type="number" id="maxCand" min="10" max="100" step="5" /></div>
-
-    <h2>Пробой</h2>
-    <div class="row"><label title="Диапазон = максимум и минимум последних N закрытых минутных свечей">Диапазон, мин</label><input type="number" id="lookback" min="3" max="120" step="1" /></div>
-    <div class="row"><label title="Вход, когда цена ушла за максимум / минимум на столько %">Вход за уровнем, %</label><input type="number" id="buf" min="0" max="2" step="0.05" /></div>
-    <div class="row"><label title="Вход лимиткой: после пробоя лимит стоит не дальше этого % за уровнем. Цена улетела дальше — вход пропущен">Лимит входа не дальше, %</label><input type="number" id="entrySlip" min="0.01" max="2" step="0.05" /></div>
-    <div class="row"><label title="Средний размер минутной свечи за диапазон. Чем больше — тем «бешенее» монета: быстро ходит туда-сюда на много. Спокойные монеты пропускаю, самые бешеные — первыми">Минутная свеча от, % («бешеность»)</label><input type="number" id="minAtr" min="0" max="5" step="0.05" /></div>
-    <div class="row"><label title="Слишком узкий диапазон — шум, такие монеты пропускаю">Диапазон от, %</label><input type="number" id="minRange" min="0.1" step="0.1" /></div>
-    <div class="row"><label title="Слишком широкий диапазон — монета уже улетела, пропускаю">Диапазон до, %</label><input type="number" id="maxRange" min="0.2" step="0.5" /></div>
-
-    <h2>Сделка</h2>
-    <div class="row"><label>Залог на сделку, USDT</label><input type="number" id="usdt" min="1" step="1" /></div>
-    <div class="row"><label>Плечо</label><input type="number" id="lev" min="1" max="50" step="1" /></div>
-    <div class="note" id="riskInfo">—</div>
-
-    <h2>Выход</h2>
-    <div class="row"><label title="Стоп-лосс на бирже за пробитым уровнем: цена вернулась в диапазон на столько % — выход">Стоп за уровнем, %</label><input type="number" id="stopBuf" min="0.05" max="10" step="0.05" /></div>
-    <div class="row"><label title="Трейлинг-стоп включается, когда цена ушла в плюс на столько % от входа (0 = сразу)">Трейлинг с, % от входа</label><input type="number" id="trailStart" min="0" max="20" step="0.1" /></div>
-    <div class="row"><label title="Трейлинг идёт за ценой на таком расстоянии">Отступ трейлинга, %</label><input type="number" id="trailGap" min="0.05" max="10" step="0.05" /></div>
-
-    <button class="btn start" id="startBtn">▶ СТАРТ</button>
-    <button class="btn stop" id="stopBtn" disabled>■ СТОП (снять ордера пробоя)</button>
-    <div class="note">Берутся самые «бешеные» монеты — с самыми большими минутными свечами. Каждую минуту у них считается диапазон последних минут. На бирже стоят условные <b>лимитные</b> ордера: <b>BUY</b> над максимумом и <b>SELL</b> под минимумом. Сработал один — второй снимается, сразу ставится <b>стоп-лимит за пробитым уровнем</b>, а бот ведёт <b>трейлинг</b>. Все выходы — <b>только лимитками</b> (не исполнилась — переставляется за ценой каждые 3 с), маркета на выходе нет. Доборов и усреднения нет.</div>
-    <button class="btn sec" id="resetBtn">Сбросить статистику</button>
-    <button class="btn sec" id="defBtn">↺ Сбросить параметры по умолчанию</button>
-    <div class="note">Торгует сервер 24/7 — страницу можно закрыть. Ключи — в Railway → Variables (BYBIT_API_KEY, BYBIT_API_SECRET), пароль страницы — UI_PASSWORD.</div>
-  </aside>
-
-  <section class="main">
-    <div class="pnl">
-      <div class="box" id="pnlRealBox"><div class="k">Заработано с запуска</div><div class="v" id="pnlReal">—</div><div class="s" id="pnlSince">—</div></div>
-      <div class="box" id="pnlUnBox"><div class="k">Открытые позиции</div><div class="v" id="pnlUn">—</div><div class="s" id="pnlUnSub">—</div></div>
-      <div class="box" id="pnlTotBox"><div class="k">Итого</div><div class="v" id="pnlTot">—</div><div class="s">заработано + открытые</div></div>
+  <div class="panel">
+    <div class="ctl">
+      <div><label>Монета</label><input id="sym" placeholder="наприклад SAHARA" autocapitalize="characters" /></div>
+      <div><label>Крок і тейк, %</label><input id="step" type="number" step="0.05" min="0.05" /></div>
+      <div><label>Залог, USDT</label><input id="usdt" type="number" step="1" min="1" /></div>
+      <div><label>Плече</label><input id="lev" type="number" step="1" min="1" max="100" /></div>
     </div>
-    <div class="panel" id="chartPanel">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-        <div><b id="cSym" style="font-size:1.1rem">—</b> <b id="cPx" style="font-size:1.1rem">—</b> <span id="cCh" class="mut">—</span></div>
-        <div style="display:flex;gap:6px;align-items:center"><span class="note" style="margin:0">свеча</span>
-          <button class="btn sec cTf" data-s="1" style="width:auto;margin:0;padding:3px 10px">1с</button><button class="btn sec cTf" data-s="5" style="width:auto;margin:0;padding:3px 10px">5с</button><button class="btn sec cTf" data-s="15" style="width:auto;margin:0;padding:3px 10px">15с</button>
-          <span id="cLive" class="badge">нет связи</span></div>
-      </div>
-      <div class="stats" id="cStats" style="margin-bottom:6px"></div>
-      <div><canvas id="cv" style="width:100%;height:62vh;min-height:420px;display:block;background:#0d1117;border:1px solid var(--border);border-radius:8px"></canvas>
-        <div class="note" id="cLegend" style="margin-top:4px">—</div></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px">
-        <div><h2>Мои ордера и позиция</h2><div class="tbl"><table id="cOrd"></table></div></div>
-        <div><h2>Лента сделок</h2><div class="tbl" style="max-height:170px;overflow-y:auto"><table id="cTape"></table></div></div>
-      </div>
+    <button class="btn" id="go">▶ ЗАПУСТИТИ</button>
+    <div class="stats" id="stats"></div>
+  </div>
+
+  <div class="panel" id="chartPanel">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <div><b id="cSym" style="font-size:1.1rem">—</b> <b id="cPx" style="font-size:1.1rem">—</b> <span id="cCh" class="mut">—</span></div>
+      <div style="display:flex;gap:6px;align-items:center"><span class="note mut" style="font-size:.75rem">свічка</span>
+        <button class="cTf" data-s="1">1с</button><button class="cTf" data-s="5">5с</button><button class="cTf" data-s="15">15с</button>
+        <span id="cLive" class="badge">немає зв'язку</span></div>
     </div>
-    <div class="panel">
-      <div class="stats" id="stats"></div>
-      <div class="tbl"><table>
-        <thead><tr><th>Монета</th><th>Цена</th><th>Диапазон</th><th>Пробой ↑ / ↓</th><th>Позиция</th><th>Вход</th><th>Мин. выход</th><th>Тейк / трейлинг</th><th>PnL</th></tr></thead>
-        <tbody id="coinsBody"><tr><td colspan="9" class="mut">Нажмите «СТАРТ»</td></tr></tbody>
-      </table></div>
-    </div>
-    <div class="panel">
-      <h2>Кандидаты</h2>
-      <div class="note" id="pickInfo">Нажми «▶ только эта» у монеты — бот будет торговать только её.</div>
-      <div class="tbl"><table>
-        <thead><tr><th>Монета</th><th>Свеча 1м</th><th>Диапазон</th><th>Макс / мин</th><th>Цена</th><th>За 1 ч</th><th>OI 15 мин</th><th>Оборот 24ч</th><th></th></tr></thead>
-        <tbody id="candBody"><tr><td colspan="9" class="mut">—</td></tr></tbody>
-      </table></div>
-    </div>
-    <div class="panel">
-      <h2>📒 Журнал по дням</h2>
-      <div class="tbl"><table>
-        <thead><tr><th>День (UTC)</th><th>Сделок</th><th>В плюс</th><th>PnL</th><th>Журнал</th></tr></thead>
-        <tbody id="daysBody"><tr><td colspan="5" class="mut">журнала пока нет</td></tr></tbody>
-      </table></div>
-    </div>
-    <div class="panel">
-      <h2>Лог</h2>
-      <div class="log" id="log"></div>
-    </div>
-  </section>
+    <div class="stats" id="cStats" style="margin:0 0 6px"></div>
+    <canvas id="cv" style="width:100%;height:62vh;min-height:420px;display:block;background:#0d1117;border:1px solid var(--border);border-radius:8px"></canvas>
+    <div class="mut" id="cLegend" style="font-size:.75rem;margin-top:4px">—</div>
+    <h2>Ордери і позиції</h2><div class="tbl"><table id="cOrd"></table></div>
+  </div>
+
+  <div class="panel"><h2 style="margin-top:0">Лог</h2><div class="log" id="log"></div></div>
 </div>
-
+<style>.cTf{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:6px;padding:3px 10px;cursor:pointer}.cTf.on{color:var(--yellow);border-color:var(--yellow)}</style>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const NUMS = ["usdt", "lev", "maxPos", "maxCoins", "minTurn", "maxCand", "lookback", "buf", "entrySlip", "minRange", "maxRange", "minAtr", "stopBuf", "trailStart", "trailGap", "oiPct"];
 const esc = (x) => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const f = (v) => v == null || !Number.isFinite(+v) || +v === 0 ? "—" : String(+(+v).toPrecision(6));
-const sh = (s) => s.replace(/USDT$/, "");
 var S = null, BUSY = false, DIRTY = false;
-
-function readCfg() { const o = {}; for (const k of NUMS) { const v = parseFloat($(k).value); if (Number.isFinite(v)) o[k] = v; } o.live = $("live").checked; return o; }
-function fillCfg(c) {
-  if (DIRTY || BUSY) return;
-  const a = document.activeElement;
-  for (const k of NUMS) if ($(k) !== a) $(k).value = c[k];
-  $("live").checked = !!c.live;
-  const turbo = !!c.turbo; for (const k of ["lookback", "buf", "minRange", "maxRange", "stopBuf", "trailStart", "trailGap"]) $(k).disabled = turbo;
-}
-async function act(what, confirmText, extra) {
-  if (confirmText && !confirm(confirmText)) return;
-  const cfg = readCfg();
-  BUSY = true; DIRTY = true; render();
-  const r = await fetch("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ what, cfg }, extra || {})) }).then(r => r.json()).catch(() => ({ error: "нет связи с сервером" }));
-  BUSY = false; DIRTY = false;
-  if (r.error) alert(r.error); else if (r.text && what !== "save") toast(r.text);
+const FIELDS = ["sym", "step", "usdt", "lev"];
+FIELDS.forEach(k => $(k).addEventListener("input", () => { DIRTY = true; }));
+const cfgOut = () => ({ sym: $("sym").value, step: $("step").value, usdt: $("usdt").value, lev: $("lev").value });
+async function act(what) {
+  BUSY = true; $("go").disabled = true;
+  const r = await fetch("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ what, cfg: cfgOut() }) }).then(r => r.json()).catch(() => ({ error: "немає зв'язку з сервером" }));
+  BUSY = false; DIRTY = false; $("go").disabled = false;
+  if (r.error) alert(r.error); else if (r.text) toast(r.text);
   await load();
 }
 function toast(t) { const d = document.createElement("div"); d.textContent = t; d.style.cssText = "position:fixed;right:16px;bottom:16px;background:#12161c;border:1px solid #2b3139;border-radius:8px;padding:10px 14px;z-index:9;max-width:360px"; document.body.appendChild(d); setTimeout(() => d.remove(), 4000); }
-const lit = (el, on) => { el.style.color = on ? "var(--yellow)" : "var(--muted)"; el.style.borderColor = on ? "var(--yellow)" : "var(--border)"; };
-
+$("go").onclick = () => {
+  if (S && S.bot.running) return act("stop");
+  const c = cfgOut();
+  if (!c.sym.trim()) return alert("Введи монету, наприклад SAHARA");
+  if (confirm(`Запустити РЕАЛЬНІ ордери?\n${c.sym.toUpperCase()} · якорі ±${c.step}% · тейк ${c.step}% · залог ${c.usdt} USDT × плече ${c.lev}`)) act("start");
+};
 function render() {
-  if (!S) return;
-  const B = S.bot, c = B.cfg;
-  fillCfg(c);
-  $("keysInfo").innerHTML = (S.keys ? "✅ ключи Bybit на сервере" : "❌ нет ключей: Railway → Variables → BYBIT_API_KEY, BYBIT_API_SECRET — только сигналы") + " · " + (S.env === "testnet" ? "TESTNET" : "MAINNET")
-    + (S.password ? "" : '<br><span class="warn">⚠ задайте UI_PASSWORD в Railway → Variables, иначе кнопки не работают</span>');
-  { const t = B.turbo || {}, p = t.preset || {}; $("turboBtn").textContent = "⚡ Турбо: " + (t.on ? "ВКЛ" : "ВЫКЛ"); lit($("turboBtn"), t.on);
-    const what = `диапазон ${p.lookback} мин · вход +${p.buf}% · стоп ${p.stopBuf}% за уровнем · трейлинг с +${p.trailStart}%, отступ ${p.trailGap}% · само выкл при −${t.lossPct}% депозита`;
-    $("turboInfo").innerHTML = t.on ? `<span class="up">⚡ работает ${Math.round((Date.now() - t.from) / 60000)} мин · за турбо ${t.pnl >= 0 ? "+" : ""}${(+t.pnl || 0).toFixed(2)} USDT</span><br>${what}` : "Короткие пробои: " + what; }
-  { const oi = B.oi || {}; $("oiBtn").textContent = "📉 Пробой только при росте OI: " + (oi.on ? "ВКЛ" : "ВЫКЛ"); lit($("oiBtn"), oi.on);
-    $("oiInfo").innerHTML = oi.on ? `<span class="up">✓ вход только если открытый интерес за 15 мин растёт${oi.pct > 0 ? " на " + oi.pct + "%+" : ""}</span> — пробой на новых деньгах` : "выкл — пробой при любом OI"; }
-  { const n = c.usdt * c.lev, risk = n * (c.buf + c.stopBuf) / 100 + n * 0.0011; $("riskInfo").innerHTML = `позиция ≈ <b>${n.toFixed(0)} USDT</b> · минус на стопе ≈ <b class="dn">${risk.toFixed(2)} USDT</b> (без проскальзывания)`; }
-  $("equity").textContent = S.acc.equity != null ? (+S.acc.equity).toFixed(2) + " (свободно " + (+S.acc.available || 0).toFixed(2) + ")" : (S.acc.err ? "ошибка" : "—");
-  $("modeBadge").textContent = B.live ? "LIVE" : "СИГНАЛЫ"; $("modeBadge").className = "badge" + (B.live ? " live" : "");
-  $("runBadge").textContent = B.running ? "РАБОТАЕТ 24/7" : "СТОП"; $("runBadge").className = "badge" + (B.running ? " on" : "");
-  $("startBtn").disabled = BUSY || B.running; $("stopBtn").disabled = BUSY || !B.running;
-  $("coinsBody").innerHTML = B.rows.length ? B.rows.map(r => {
-    const rng = r.hi && r.lo ? ((r.hi / r.lo - 1) * 100).toFixed(2) + "%" : "—";
-    if (!r.pos.length) return `<tr><td><b>${esc(sh(r.sym))}</b></td><td>${f(r.last)}</td><td>${rng}</td><td><span class="up">↑ ${f(r.up)}</span> / <span class="dn">↓ ${f(r.dn)}</span></td><td class="mut" colspan="5">на взводе</td></tr>`;
-    return r.pos.map(p => `<tr><td><b>${esc(sh(r.sym))}</b></td><td>${f(r.last)}</td><td>${rng}</td><td class="mut">—</td><td>${p.side === "Buy" ? '<span class="up">LONG</span>' : '<span class="dn">SHORT</span>'} ${f(p.size)}</td><td>${f(p.avg)}</td><td class="up">${p.sl ? f(p.sl) : (p.lock ? f(p.lock) + (p.beOn ? " 🔒" : "") : "—")}</td><td class="up">${p.trail ? "🎯 " + f(p.trail) + " (отступ " + p.gap + "%)" : (p.beOn ? "защита; трейлинг с " + f(p.trailAt) : "защита с " + f(p.beAt) + " · трейлинг с " + f(p.trailAt))}</td><td class="${p.upnl >= 0 ? "up" : "dn"}">${p.upnl >= 0 ? "+" : ""}${(+p.upnl).toFixed(3)}</td></tr>`).join("");
-  }).join("") : `<tr><td colspan="9" class="mut">${B.running ? "ищу монеты в диапазоне…" : "Нажмите «СТАРТ»"}</td></tr>`;
-  { const P = B.pnl || {}, money = (v) => (v >= 0 ? "+" : "") + (+v || 0).toFixed(2) + " USDT";
-    const set = (id, v) => { $(id).textContent = money(v); $(id).style.color = v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : "var(--text)"; $(id + "Box").className = "box" + (v > 0 ? " pos" : v < 0 ? " neg" : ""); };
-    set("pnlReal", P.realized); set("pnlUn", P.unreal); set("pnlTot", P.total);
-    $("pnlSince").textContent = P.since ? `с ${new Date(P.since).toLocaleString("ru-RU")} · закрыто сделок: ${P.closed}` : "бот ещё не запускался";
-    $("pnlUnSub").textContent = `позиций открыто: ${B.open}`; }
-  const st = B.stat;
-  $("stats").innerHTML = `<span>сканов <b>${st.scans}</b></span><span>пробоев <b>${st.entries}</b></span><span>в плюс <b class="up">${st.wins}</b></span><span>в минус <b class="dn">${st.losses}</b></span>`
-    + `<span>на взводе <b>${B.rows.filter(r => !r.pos.length).length}</b></span>` + (B.nextScan != null ? `<span>скан через <b>${B.nextScan} с</b></span>` : "");
-  $("candBody").innerHTML = B.cand.map(x => `<tr><td><b>${esc(sh(x.sym))}</b>${x.armed ? " 🎯" : ""}${(S.bot.cfg.pickSym || "") === x.sym ? " ⭐" : ""} <button class="btn sec" style="margin:0;padding:2px 8px;width:auto;font-size:12px" onclick="pick('${x.sym}')">${(S.bot.cfg.pickSym || "") === x.sym ? "✕" : "▶ только эту"}</button></td><td class="${x.atr >= (S.bot.cfg.minAtr || 0) ? "up" : "mut"}"><b>${(+x.atr || 0).toFixed(2)}%</b></td><td>${x.range.toFixed(2)}%</td><td>${f(x.hi)} / ${f(x.lo)}</td><td>${f(x.last)}</td>`
-    + `<td class="${x.ch1h >= 0 ? "up" : "dn"}">${x.ch1h >= 0 ? "+" : ""}${x.ch1h.toFixed(2)}%</td><td class="${x.oi == null ? "mut" : x.oi > 0 ? "up" : "dn"}">${x.oi == null ? "—" : (x.oi >= 0 ? "+" : "") + x.oi.toFixed(2) + "%"}</td><td>${(x.turn / 1e6).toFixed(0)} M$</td><td class="mut">${esc(x.why)}</td></tr>`).join("") || '<tr><td colspan="9" class="mut">—</td></tr>';
-  { const ps = (S.bot.cfg && S.bot.cfg.pickSym) || ""; $("pickInfo").innerHTML = ps ? `⭐ <b>Режим одной монеты: ${esc(sh(ps))}</b> — торгую только её. Нажми ✕ у неё, чтобы вернуть много монет.` : "Нажми «▶ только эту» у монеты — бот будет торговать только её."; }
-  $("log").innerHTML = B.log.map(([t, m, cls]) => `<div class="${esc(cls)}">[${new Date(t).toLocaleTimeString("ru-RU")}] ${esc(m)}</div>`).join("");
+  if (!S) return; const B = S.bot, c = B.cfg;
+  if (!DIRTY && !BUSY && document.activeElement && !FIELDS.includes(document.activeElement.id)) { $("sym").value = (c.sym || "").replace(/USDT$/, ""); $("step").value = c.step; $("usdt").value = c.usdt; $("lev").value = c.lev; }
+  else if (!DIRTY && !BUSY && !document.activeElement) { $("sym").value = (c.sym || "").replace(/USDT$/, ""); $("step").value = c.step; $("usdt").value = c.usdt; $("lev").value = c.lev; }
+  $("keys").textContent = S.keys ? "ключі Bybit ✓" : "немає ключів"; $("keys").className = "badge" + (S.keys ? " on" : "");
+  $("runBadge").textContent = B.running ? "ПРАЦЮЄ 24/7" : "СТОП"; $("runBadge").className = "badge" + (B.running ? " on" : "");
+  $("go").textContent = B.running ? "■ ЗУПИНИТИ" : "▶ ЗАПУСТИТИ"; $("go").className = "btn" + (B.running ? " stop" : "");
+  const P = B.pnl, m = (v) => (v >= 0 ? "+" : "") + (+v || 0).toFixed(2), cl = (v) => v > 0 ? "up" : v < 0 ? "dn" : "";
+  $("stats").innerHTML = `<span>баланс <b>${S.acc.equity != null ? (+S.acc.equity).toFixed(2) : "—"}</b> USDT</span><span>зароблено <b class="${cl(P.realized)}">${m(P.realized)}</b></span><span>відкриті <b class="${cl(P.unreal)}">${m(P.unreal)}</b></span><span>разом <b class="${cl(P.total)}">${m(P.total)}</b></span><span>тейків <b>${P.closed}</b></span>` + (B.err ? `<span class="dn">${esc(B.err)}</span>` : "");
+  $("log").innerHTML = B.log.map(([t, m2, k]) => `<div class="${esc(k)}">[${new Date(t).toLocaleTimeString("uk-UA")}] ${esc(m2)}</div>`).join("");
 }
-function pick(sym) { const cur = (S && S.bot && S.bot.cfg && S.bot.cfg.pickSym) || ""; if (cur === sym) return act("pick", "", { sym: "" }); act("pick", "Торговать ТОЛЬКО " + sym.replace(/USDT$/, "") + "? Пробои на остальных монетах будут сняты (открытые позиции по ним бот доведёт до выхода).", { sym }); }
-async function load() { try { S = await fetch("/api/state", { cache: "no-store" }).then(r => r.json()); render(); } catch (e) { /* следующий раз */ } }
-
-document.querySelectorAll("aside input[type=number]").forEach(el => { el.addEventListener("input", () => { DIRTY = true; }); el.addEventListener("change", () => act("save")); });
-$("live").addEventListener("change", () => { if ($("live").checked && !confirm("Включить LIVE — реальные ордера на Bybit?")) { $("live").checked = false; return; } act("save"); });
-$("startBtn").onclick = () => { const c = readCfg(); act("start", c.live ? `Запустить с РЕАЛЬНЫМИ ордерами 24/7?\nПробои диапазона в обе стороны, до ${c.maxCoins} монет на взводе, до ${c.maxPos} позиций, залог ${c.usdt} USDT × плечо ${c.lev}. Стоп за пробитым уровнем, трейлинг-стоп.` : null); };
-$("stopBtn").onclick = () => act("stop", "Остановить? Ордера пробоя снимутся, открытые позиции останутся со стопом и трейлингом на бирже.");
-$("testBtn").onclick = () => act("test");
-$("defBtn").onclick = () => act("defaults", "Сбросить все параметры на значения по умолчанию? LIVE и выбранная монета останутся.");
-$("resetBtn").onclick = () => act("reset", "Сбросить статистику?");
-$("oiBtn").onclick = () => act("oiOn");
-$("turboBtn").onclick = () => act("turbo", S && S.bot && S.bot.turbo && S.bot.turbo.on ? "" : "Включить ТУРБО на пробоях? Короткий диапазон, близкий стоп, быстрый трейлинг; само выключится при −3% депозита.");
-let DAYS = [];
-async function loadDays() { try { DAYS = (await fetch("/api/days", { cache: "no-store" }).then(r => r.json())).days || []; renderDays(); } catch (e) { /* следующий раз */ } }
-function renderDays() {
-  $("daysBody").innerHTML = DAYS.length ? DAYS.map(d => `<tr><td><b>${esc(d.day)}</b></td><td>${d.n}</td><td>${d.wins}</td><td class="${d.pnl > 0 ? "up" : d.pnl < 0 ? "dn" : "mut"}"><b>${d.pnl >= 0 ? "+" : ""}${(+d.pnl).toFixed(2)}</b></td><td><a href="/api/journal?day=${esc(d.day)}" style="color:var(--violet)">скачать (${d.kb} КБ)</a></td></tr>`).join("")
-    : '<tr><td colspan="5" class="mut">журнала пока нет — появится после запуска</td></tr>';
-}
-load(); setInterval(load, 2000); loadDays(); setInterval(loadDays, 30000);
+async function load() { try { S = await fetch("/api/state", { cache: "no-store" }).then(r => r.json()); window.S = S; render(); } catch (e) { /* наступного разу */ } }
+load(); setInterval(load, 2000);
 </script>
-
 <script>
+
 "use strict";
 // ===== секундный график + стакан + лента (Bybit public WS напрямую из браузера) =====
 (function () {
@@ -339,10 +200,10 @@ load(); setInterval(load, 2000); loadDays(); setInterval(loadDays, 30000);
     $("cCh").textContent = ch == null ? "" : (ch >= 0 ? "+" : "") + ch.toFixed(2) + "% 24ч"; $("cCh").className = ch == null ? "mut" : ch >= 0 ? "up" : "dn";
     const bid = T.bid1Price || [...BOOK.b.keys()].sort((a, b) => b - a)[0], ask = T.ask1Price || [...BOOK.a.keys()].sort((a, b) => a - b)[0];
     const sp = bid && ask ? (ask / bid - 1) * 100 : null;
-    $("cStats").innerHTML = `<span>макс 24ч <b>${fx(T.highPrice24h)}</b></span><span>мин 24ч <b>${fx(T.lowPrice24h)}</b></span><span>оборот <b>${T.turnover24h ? (T.turnover24h / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
+    if ($("cStats")) $("cStats").innerHTML = `<span>макс 24ч <b>${fx(T.highPrice24h)}</b></span><span>мин 24ч <b>${fx(T.lowPrice24h)}</b></span><span>оборот <b>${T.turnover24h ? (T.turnover24h / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
       + `<span>фандинг <b>${T.fundingRate != null && T.fundingRate !== "" ? (T.fundingRate * 100).toFixed(4) + "%" : "—"}</b></span><span>OI <b>${T.openInterestValue ? (T.openInterestValue / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
       + `<span>mark <b>${fx(T.markPrice)}</b></span><span>спред <b>${sp == null ? "—" : sp.toFixed(3) + "%"}</b></span>`;
-    $("cTape").innerHTML = TR.slice(-40).reverse().map(x => `<tr><td class="mut">${new Date(x.ts).toLocaleTimeString("ru-RU")}</td><td class="${x.side === "Buy" ? "up" : "dn"}">${x.px}</td><td>${x.qty}</td></tr>`).join("");
+    if ($("cTape")) $("cTape").innerHTML = TR.slice(-40).reverse().map(x => `<tr><td class="mut">${new Date(x.ts).toLocaleTimeString("ru-RU")}</td><td class="${x.side === "Buy" ? "up" : "dn"}">${x.px}</td><td>${x.qty}</td></tr>`).join("");
     const r = S && S.bot && S.bot.rows.find(x => x.sym === sym), o = [];
     if (r) {
       if (r.up) o.push(`<tr><td class="up">BUY пробой (триггер)</td><td>${fx(r.up)}</td><td class="mut">${last ? ((r.up / last - 1) * 100).toFixed(2) + "%" : ""}</td></tr>`);

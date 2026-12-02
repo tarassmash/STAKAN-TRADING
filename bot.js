@@ -28,6 +28,7 @@ function create(host) {
 
   const old = lsGet("vg.cfg", {});
   const CFG = Object.assign({}, DEF, { live: !!old.live, oiOn: !!old.oiOn, oiPct: +old.oiPct || 0 }, lsGet("bo.cfg", {}));
+  if (+process.env.LEVERAGE > 0) CFG.lev = +process.env.LEVERAGE;   // плечо задаётся переменной LEVERAGE на Railway (перекрывает панель)
   const saveCfg = () => lsSet("bo.cfg", CFG);
   if (!lsGet("bo.crazy1", false)) { if (CFG.maxRange === 6) CFG.maxRange = 10; if (CFG.maxCand === 40) CFG.maxCand = 60; if (CFG.turboSave && CFG.turboSave.maxRange === 6) CFG.turboSave.maxRange = 10; if (CFG.turbo && CFG.maxRange === 4) CFG.maxRange = 8; saveCfg(); lsSet("bo.crazy1", true); }   // «бешеные» монеты: шире диапазон, больше кандидатов
   const STAT = Object.assign({ scans: 0, entries: 0, wins: 0, losses: 0, since: 0, realized: 0, closed: 0, realDone: 0, closedDone: 0, doneUntil: 0 }, lsGet("bo.stat", {}));
@@ -346,7 +347,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     const ch = [];
     if (CFG.turbo && !o._turbo) { o = Object.assign({}, o); for (const k of Object.keys(TURBO)) delete o[k]; }   // пока турбо ВКЛ, его параметры с формы не перетираются
     for (const k of NUMS) if (k in DEF && o[k] != null && o[k] !== "" && Number.isFinite(Number(o[k])) && Number(o[k]) !== CFG[k]) { CFG[k] = Number(o[k]); ch.push(k); }
-    CFG.usdt = Math.max(1, CFG.usdt); CFG.lev = Math.max(1, Math.min(50, Math.round(CFG.lev))); CFG.maxPos = Math.max(1, Math.min(30, Math.round(CFG.maxPos))); CFG.maxCoins = Math.max(1, Math.min(40, Math.round(CFG.maxCoins)));
+    CFG.usdt = Math.max(1, CFG.usdt); if (+process.env.LEVERAGE > 0) CFG.lev = +process.env.LEVERAGE; CFG.lev = Math.max(1, Math.min(50, Math.round(CFG.lev))); CFG.maxPos = Math.max(1, Math.min(30, Math.round(CFG.maxPos))); CFG.maxCoins = Math.max(1, Math.min(40, Math.round(CFG.maxCoins)));
     CFG.lookback = Math.max(3, Math.min(120, Math.round(CFG.lookback))); CFG.buf = Math.max(0, Math.min(2, CFG.buf)); CFG.entrySlip = Math.max(0.01, Math.min(2, +CFG.entrySlip || 0.2)); CFG.minRange = Math.max(0.1, CFG.minRange); CFG.minAtr = Math.max(0, Math.min(5, +CFG.minAtr || 0)); CFG.maxRange = Math.max(CFG.minRange + 0.1, CFG.maxRange);
     CFG.stopBuf = Math.max(0.05, Math.min(10, CFG.stopBuf)); CFG.trailStart = Math.max(0, Math.min(20, CFG.trailStart)); CFG.trailGap = Math.max(0.05, Math.min(10, CFG.trailGap)); CFG.oiPct = Math.max(0, Math.min(50, +CFG.oiPct || 0));
     if (ch.includes("lev")) for (const c of Object.values(C)) c.lev = false;

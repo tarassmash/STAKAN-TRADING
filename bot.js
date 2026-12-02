@@ -363,6 +363,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     return +sum.toFixed(4);
   }
   function setTurbo(on, why) {
+    if (on) return "⚡ Турбо убрано из этой версии";   // турбо отключено: только обычные настройки
     if (!!on === !!CFG.turbo) return CFG.turbo ? "⚡ Турбо уже ВКЛ" : "⚡ Турбо уже ВЫКЛ";
     if (on) {
       const save = {}; for (const k of Object.keys(TURBO)) save[k] = CFG[k];
@@ -385,6 +386,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     if (pnl <= -eq * TURBO_LOSS_PCT / 100) setTurbo(false, `убыток ${pnl.toFixed(2)} USDT ≥ ${TURBO_LOSS_PCT}% депозита`);
   }
   async function start() {
+    if (CFG.turbo) setTurbo(false, "турбо убрано");   // если было включено — вернуть обычные настройки
     if (CFG.live && !keys()) return "Нет BYBIT_API_KEY / BYBIT_API_SECRET в Railway → Variables";
     running = true; lsSet("bo.running", true);
     if (!STAT.since) { STAT.since = now(); STAT.doneUntil = STAT.since; saveStat(); }

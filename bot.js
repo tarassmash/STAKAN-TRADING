@@ -19,6 +19,8 @@ const MEGA = process.env.MEGA !== "0";                              // МЕГА-
 const MEGA_TP = +process.env.MEGA_TP_PCT || 0.3;                    // мікро-тейк: вихід лімітками з +0.3% від входу
 const MEGA_ARM = +process.env.MEGA_ARM_PCT || 0.2;                  // мікро-трейлінг вмикається з +0.2% ходу
 const MEGA_BACK = +process.env.MEGA_BACK_PCT || 0.1;                // ...і виходить, коли ціна відкотилась від піку на 0.1% (але не нижче входу + комісії)
+const HEDGE_ON = process.env.HEDGE !== "0";                          // ХЕДЖ-ФЛІП: при відкритій позиції друга сторона стоїть біля ціни і відкриється на зміні тренду (HEDGE=0 вимикає)
+const FLIP_GAP = +process.env.FLIP_GAP_PCT || 0.1;                  // відстань ордера розвороту від ціни, % (чим менше — тим чутливіше)
 const FOLLOW_GAP = +process.env.FOLLOW_GAP_PCT || (MEGA ? 0.15 : 0.3);            // відстань від ціни до ордера пробою, %
 const TURBO_LOSS_PCT = 3;   // турбо выключается само при минусе 3 % депозита с момента включения
 const NUMS = ["usdt", "lev", "maxPos", "maxCoins", "minTurn", "maxCand", "lookback", "buf", "entrySlip", "minRange", "maxRange", "minAtr", "stopBuf", "trailStart", "trailGap", "oiPct"];
@@ -158,7 +160,7 @@ function create(host) {
       STAT.scans++; lastScanAt = now(); saveStat();
       jlog("scan", { eq: ACC.eq, armed: next, open: Object.keys(TRADES), top: out.slice(0, 10).map(x => [x.sym, +x.range.toFixed(2), +x.atr.toFixed(2), +x.ch1h.toFixed(2)]) });
       if (added.length || removed.length) log(`Скан: на взводе ${next.length} монет → ${next.map(short).join(", ") || "—"}${added.length ? " · + " + added.map(short).join(", ") : ""}${removed.length ? " · − " + removed.map(short).join(", ") : ""}`, "ok");
-      for (const s of removed) await dropEntry(s);
+      for (const s of removed) { if (HEDGE_ON && hasLeg(s)) continue; await dropEntry(s); }
       for (const x of want) { try { await arm(x); } catch (e) { log(`${short(x.sym)}: ордера пробоя: ${e.message}`, "err"); } }
     } catch (e) { log("Скан: " + e.message, "err"); }
     finally { scanning = false; }
@@ -197,12 +199,15 @@ function create(host) {
   // ---------------- слідування за ціною: два ордери пробою тримаються біля ціни ----------------
   // ціна падає -> верхній ордер (BUY на пробій вгору) тягнеться вниз за нею, ціна росте -> нижній (SELL) тягнеться вгору.
   // Ордери ходять тільки до ціни, ніколи від неї: розворот на FOLLOW_GAP % від локального екстремуму одразу дає вхід.
+  const hasLeg = (sym) => Object.values(TRADES).some(t => t.sym === sym);
+  const legSides = (sym) => Object.values(TRADES).filter(t => t.sym === sym).map(t => t.side);
   async function followEntries() {
     if (!FOLLOW_ON || !isLive() || !running) return;
     for (const sym of Object.keys(ENTRY)) {
       const e = ENTRY[sym], px = coin(sym).last;
-      if (!e || !px || BUSY_SYMS.has(sym) || (!e.Buy && !e.Sell)) continue;
-      const i = await inst(sym), tk = +i.tick, g = FOLLOW_GAP / 100;
+      const hedged = HEDGE_ON && OURS.has(sym) && hasLeg(sym);
+      if (!e || !px || (BUSY_SYMS.has(sym) && !hedged) || (!e.Buy && !e.Sell)) continue;
+      const i = await inst(sym), tk = +i.tick, g = (hedged ? FLIP_GAP : FOLLOW_GAP) / 100;
       const want = { Buy: +rnd(px * (1 + g), i.tick, "up"), Sell: +rnd(px * (1 - g), i.tick, "down") };
       for (const side of ["Buy", "Sell"]) {
         const o = e[side]; if (!o || !o.id) continue;
@@ -213,6 +218,29 @@ function create(host) {
         try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: o.id, triggerPrice: String(trig), price, qty: String(qty) }); Object.assign(o, { trig, qty }); saveEntry(); }
         catch (er) { /* ордер мог уже сработать — позицию подхватит опрос */ }
       }
+    }
+  }
+  // ХЕДЖ-ФЛІП: поки відкрита лише одна нога, протилежна сторона має умовний лімітний ордер впритул до ціни (FLIP_GAP %).
+  // Ціна розвернулась на FLIP_GAP % -> ордер спрацьовує, відкривається друга нога (хедж). Перша не закривається в мінус —
+  // чекає відкату в плюс; друга заробляє мікро-тейком. Далі протилежна сторона знову ставиться біля ціни.
+  async function hedgeArm() {
+    if (!HEDGE_ON || !isLive() || !running) return;
+    const syms = [...new Set(Object.values(TRADES).map(t => t.sym))];
+    for (const sym of syms) {
+      const sides = legSides(sym); if (sides.length !== 1 || !OURS.has(sym)) continue;
+      const opp = sides[0] === "Buy" ? "Sell" : "Buy", e = ENTRY[sym] || (ENTRY[sym] = {});
+      if (e[opp] && e[opp].id) continue;                          // ордер вже стоїть — його веде followEntries
+      if (ACC.avail != null && ACC.avail < CFG.usdt * 1.1) continue;   // нема маржі на другу ногу
+      if (e.flipErrAt && now() - e.flipErrAt < 30000) continue;
+      const px = coin(sym).last; if (!px) continue;
+      if (!(await hedgeOf(sym))) { if (!e.noHedgeLogged) { e.noHedgeLogged = true; log(`${short(sym)}: акаунт не в Hedge-режимі — ордер розвороту НЕ ставлю (в one-way він закрив би позицію в мінус)`, "err"); } continue; }
+      const i = await inst(sym), c = coin(sym), g = FLIP_GAP / 100;
+      const trig = +rnd(px * (1 + (opp === "Buy" ? 1 : -1) * g), i.tick, opp === "Buy" ? "up" : "down");
+      const price = rnd(trig * (1 + (opp === "Buy" ? 1 : -1) * CFG.entrySlip / 100), i.tick, opp === "Buy" ? "down" : "up"), qty = qtyFor(i, trig);
+      try {
+        const r = await post("/v5/order/create", { category: "linear", symbol: sym, side: opp, orderType: "Limit", price, timeInForce: "GTC", qty: String(qty), triggerPrice: String(trig), triggerDirection: opp === "Buy" ? 1 : 2, triggerBy: "LastPrice", positionIdx: idxFor(c, opp), orderLinkId: "bo_" + now() + Math.floor(Math.random() * 1e4) });
+        e[opp] = { id: r.orderId, trig, qty }; e.flipErrAt = 0; saveEntry();
+      } catch (er) { e.flipErrAt = now(); log(`${short(sym)}: ордер розвороту ${opp === "Buy" ? "↑" : "↓"} @ ${trig}: ${er.message}`, "err"); }
     }
   }
   async function cancel(sym, id) { try { await post("/v5/order/cancel", { category: "linear", symbol: sym, orderId: id }); } catch (e) { /* уже нет */ } }
@@ -244,7 +272,7 @@ function create(host) {
         STAT.entries++; saveStat(); saveTrades();
         log(`${short(p.sym)}: 🚀 пробой ${p.side === "Buy" ? "ВВЕРХ → лонг" : "ВНИЗ → шорт"} ${p.size} @ ${fmt(p.avg)} (уровень ${fmt(tr.level)})`, "ok");
         jlog("entry", { sym: p.sym, side: p.side, px: p.avg, level: tr.level, qty: p.size });
-        await dropEntry(p.sym, null);   // второй ордер (и повтор этого) снимаю
+        await dropEntry(p.sym, HEDGE_ON ? (p.side === "Buy" ? "Sell" : "Buy") : null);   // повтор этого ордера снимаю; в хедж-режиме ордер противоположной стороны остаётся — это флип на смене тренда
         ARMED = ARMED.filter(s => s !== p.sym);
       }
       tr.maxPx = Math.max(tr.maxPx, p.mark); tr.minPx = Math.min(tr.minPx, p.mark);
@@ -373,7 +401,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     if (fastBusy) return; fastBusy = true;
     try {
       await lastPrices();
-      if (isLive()) { await pollPositions(); await followEntries(); await refreshRealized(); }
+      if (isLive()) { await pollPositions(); await hedgeArm(); await followEntries(); await refreshRealized(); }
       else if (running) for (const s of ARMED) {   // без LIVE: только сигналы
         const e = ENTRY[s], p = coin(s).last; if (!e || !p) continue;
         for (const side of ["Buy", "Sell"]) if (e[side] && (side === "Buy" ? p >= e[side].trig : p <= e[side].trig)) { log(`[СИГНАЛ] ${short(s)}: пробой ${side === "Buy" ? "вверх" : "вниз"} @ ${fmt(p)} (уровень ${e[side].trig}) — LIVE выкл, ордера нет`, "ok"); e[side] = null; }

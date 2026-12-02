@@ -15,7 +15,11 @@ const DEF = { live: false, usdt: 5, lev: 10, maxPos: 5, maxCoins: 8, minTurn: 5,
 // ⚡ ТУРБО на пробоях: диапазон 5 мин, вход ближе, стоп ближе, трейлинг раньше и плотнее
 const TURBO = { lookback: 5, buf: 0.05, minRange: 0.4, maxRange: 8, stopBuf: 0.3, trailStart: 0.5, trailGap: 0.3 };
 const FOLLOW_ON = process.env.FOLLOW !== "0";                    // слідування ордерів пробою за ціною (за замовчуванням ВКЛ)
-const FOLLOW_GAP = +process.env.FOLLOW_GAP_PCT || 0.3;            // відстань від ціни до ордера пробою, %
+const MEGA = process.env.MEGA !== "0";                              // МЕГА-ТУРБО: мікро-тейки, швидкий вихід на відкаті, миттєвий перезахід (MEGA=0 вимикає)
+const MEGA_TP = +process.env.MEGA_TP_PCT || 0.3;                    // мікро-тейк: вихід лімітками з +0.3% від входу
+const MEGA_ARM = +process.env.MEGA_ARM_PCT || 0.2;                  // мікро-трейлінг вмикається з +0.2% ходу
+const MEGA_BACK = +process.env.MEGA_BACK_PCT || 0.1;                // ...і виходить, коли ціна відкотилась від піку на 0.1% (але не нижче входу + комісії)
+const FOLLOW_GAP = +process.env.FOLLOW_GAP_PCT || (MEGA ? 0.15 : 0.3);            // відстань від ціни до ордера пробою, %
 const TURBO_LOSS_PCT = 3;   // турбо выключается само при минусе 3 % депозита с момента включения
 const NUMS = ["usdt", "lev", "maxPos", "maxCoins", "minTurn", "maxCand", "lookback", "buf", "entrySlip", "minRange", "maxRange", "minAtr", "stopBuf", "trailStart", "trailGap", "oiPct"];
 
@@ -304,6 +308,11 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     const L = p.side === "Buy", d = L ? 1 : -1, px = coin(p.sym).last || p.mark; if (!px) return;
     const best = L ? tr.maxPx : tr.minPx;
     const run = d * (best / tr.entry - 1) * 100;   // лучший ход в плюс от входа, %
+    if (MEGA && PLUS_ONLY() && !tr.exitId) {   // мега-турбо: мікро-тейк і швидка реакція на розворот — завжди лімітками і тільки в плюс
+      const gain = d * (px / tr.entry - 1) * 100, back = d * (px / best - 1) * 100;
+      if (gain >= MEGA_TP) { tr.exitWhy = "микро-тейк"; return exitLimit(p, tr, "микро-тейк"); }
+      if (run >= MEGA_ARM && back <= -MEGA_BACK && gain >= MIN_PLUS) { tr.exitWhy = "разворот"; return exitLimit(p, tr, "разворот"); }
+    }
     if (PLUS_ONLY() && !tr.beOn && run >= BE_ARM) { tr.beOn = true; saveTrades(); log(`${short(p.sym)}: 🔒 +${run.toFixed(2)}% — защита плюса: выйду не ниже +${BE_LOCK}% от входа (${fmt(tr.entry * (1 + d * BE_LOCK / 100))}), дальше трейлинг с +${CFG.trailStart}%`, "ok"); }
     if (tr.beOn && !tr.exitId) { const lock = tr.entry * (1 + d * BE_LOCK / 100); if (L ? px <= lock : px >= lock) { tr.exitWhy = "защита плюса"; return exitLimit(p, tr, "защита плюса"); } }
     if (!tr.trailOn && d * (best / tr.entry - 1) * 100 >= CFG.trailStart) { tr.trailOn = true; saveTrades(); log(`${short(p.sym)}: 🎯 трейлинг включён: ${L ? "максимум" : "минимум"} ${fmt(best)} (+${CFG.trailStart}% от входа), выход на откате ${CFG.trailGap}% — лимиткой`, "ok"); }
@@ -330,6 +339,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     log(`${short(tr.sym)}: ${pnl == null ? "позиция закрыта" : pnl > 0 ? "✅ закрыто в плюс " + "+" + pnl.toFixed(2) + " USDT" : "🛑 закрыто в минус " + pnl.toFixed(2) + " USDT"} (${word(tr.side)}, ${hold.toFixed(0)} мин)`, pnl > 0 ? "ok" : "err");
     jlog("trade", Object.assign({}, tr, { close: now(), holdMin: +hold.toFixed(1), best: +((L ? tr.maxPx / tr.entry - 1 : 1 - tr.minPx / tr.entry) * 100).toFixed(2), adverse: +((L ? 1 - tr.minPx / tr.entry : tr.maxPx / tr.entry - 1) * 100).toFixed(2), pnl: pnl == null ? null : +pnl.toFixed(4) }));
     delete TRADES[key]; saveTrades(); saveStat();
+    if (MEGA && running) setTimeout(() => { scan().catch(() => {}); }, 300);   // мега-турбо: одразу ставлю нові ордери пробою — ловлю розворот
   }
 
   // ---------------- заработано с запуска: закрытый PnL с Bybit (за вычетом комиссий) по монетам бота ----------------

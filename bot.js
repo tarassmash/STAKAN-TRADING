@@ -14,6 +14,8 @@ const path = require("path");
 const DEF = { live: false, usdt: 5, lev: 10, maxPos: 5, maxCoins: 8, minTurn: 5, maxCand: 60, lookback: 15, buf: 0.1, entrySlip: 0.2, minRange: 0.8, maxRange: 10, minAtr: 0.25, stopBuf: 0.5, trailStart: 1, trailGap: 0.5, oiOn: false, oiPct: 0, turbo: false, turboSave: null, turboFrom: 0 };
 // ⚡ ТУРБО на пробоях: диапазон 5 мин, вход ближе, стоп ближе, трейлинг раньше и плотнее
 const TURBO = { lookback: 5, buf: 0.05, minRange: 0.4, maxRange: 8, stopBuf: 0.3, trailStart: 0.5, trailGap: 0.3 };
+const FOLLOW_ON = process.env.FOLLOW !== "0";                    // слідування ордерів пробою за ціною (за замовчуванням ВКЛ)
+const FOLLOW_GAP = +process.env.FOLLOW_GAP_PCT || 0.3;            // відстань від ціни до ордера пробою, %
 const TURBO_LOSS_PCT = 3;   // турбо выключается само при минусе 3 % депозита с момента включения
 const NUMS = ["usdt", "lev", "maxPos", "maxCoins", "minTurn", "maxCand", "lookback", "buf", "entrySlip", "minRange", "maxRange", "minAtr", "stopBuf", "trailStart", "trailGap", "oiPct"];
 
@@ -168,7 +170,9 @@ function create(host) {
     await hedgeOf(sym);
     if (!c.lev) { const lev = String(Math.min(CFG.lev, i.maxLev)); try { await post("/v5/position/set-leverage", { category: "linear", symbol: sym, buyLeverage: lev, sellLeverage: lev }); } catch (er) { if (er.code !== 110043) log(`${short(sym)}: плечо: ${er.message}`, "err"); } c.lev = true; }
     for (const side of ["Buy", "Sell"]) {
-      const trig = levels[side], qty = qtyFor(i, trig), o = e[side];
+      let trig = levels[side]; const o0 = e[side];
+      if (FOLLOW_ON && o0 && o0.id && o0.trig) trig = side === "Buy" ? Math.min(trig, o0.trig) : Math.max(trig, o0.trig);   // слідування: верхній ордер тільки вниз, нижній тільки вгору
+      const qty = qtyFor(i, trig), o = e[side];
       const price = rnd(trig * (1 + (side === "Buy" ? 1 : -1) * CFG.entrySlip / 100), i.tick, side === "Buy" ? "down" : "up");   // лимит входа: не дальше entrySlip % за уровнем
       if (o && o.id && Math.abs(o.trig - trig) < +i.tick / 2 && Math.abs(o.qty / qty - 1) < 0.1) continue;
       if (o && o.id) {
@@ -185,6 +189,27 @@ function create(host) {
       }
     }
     saveEntry();
+  }
+  // ---------------- слідування за ціною: два ордери пробою тримаються біля ціни ----------------
+  // ціна падає -> верхній ордер (BUY на пробій вгору) тягнеться вниз за нею, ціна росте -> нижній (SELL) тягнеться вгору.
+  // Ордери ходять тільки до ціни, ніколи від неї: розворот на FOLLOW_GAP % від локального екстремуму одразу дає вхід.
+  async function followEntries() {
+    if (!FOLLOW_ON || !isLive() || !running) return;
+    for (const sym of Object.keys(ENTRY)) {
+      const e = ENTRY[sym], px = coin(sym).last;
+      if (!e || !px || BUSY_SYMS.has(sym) || (!e.Buy && !e.Sell)) continue;
+      const i = await inst(sym), tk = +i.tick, g = FOLLOW_GAP / 100;
+      const want = { Buy: +rnd(px * (1 + g), i.tick, "up"), Sell: +rnd(px * (1 - g), i.tick, "down") };
+      for (const side of ["Buy", "Sell"]) {
+        const o = e[side]; if (!o || !o.id) continue;
+        const closer = side === "Buy" ? want.Buy < o.trig - tk / 2 : want.Sell > o.trig + tk / 2;
+        if (!closer) continue;
+        const trig = want[side], qty = qtyFor(i, trig);
+        const price = rnd(trig * (1 + (side === "Buy" ? 1 : -1) * CFG.entrySlip / 100), i.tick, side === "Buy" ? "down" : "up");
+        try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: o.id, triggerPrice: String(trig), price, qty: String(qty) }); Object.assign(o, { trig, qty }); saveEntry(); }
+        catch (er) { /* ордер мог уже сработать — позицию подхватит опрос */ }
+      }
+    }
   }
   async function cancel(sym, id) { try { await post("/v5/order/cancel", { category: "linear", symbol: sym, orderId: id }); } catch (e) { /* уже нет */ } }
   async function dropEntry(sym, keepSide) {
@@ -338,7 +363,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     if (fastBusy) return; fastBusy = true;
     try {
       await lastPrices();
-      if (isLive()) { await pollPositions(); await refreshRealized(); }
+      if (isLive()) { await pollPositions(); await followEntries(); await refreshRealized(); }
       else if (running) for (const s of ARMED) {   // без LIVE: только сигналы
         const e = ENTRY[s], p = coin(s).last; if (!e || !p) continue;
         for (const side of ["Buy", "Sell"]) if (e[side] && (side === "Buy" ? p >= e[side].trig : p <= e[side].trig)) { log(`[СИГНАЛ] ${short(s)}: пробой ${side === "Buy" ? "вверх" : "вниз"} @ ${fmt(p)} (уровень ${e[side].trig}) — LIVE выкл, ордера нет`, "ok"); e[side] = null; }

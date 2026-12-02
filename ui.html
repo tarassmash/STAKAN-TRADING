@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Щукін · якорі на пробій</title>
+<title>Щукін · нейтральний хедж</title>
 <style>
   :root { --bg:#0b0e11; --panel:#12161c; --border:#2b3139; --text:#eaecef; --muted:#848e9c; --green:#0ecb81; --red:#f6465d; --yellow:#f0b90b; }
   * { box-sizing:border-box; }
@@ -31,7 +31,7 @@
 </head>
 <body>
 <header>
-  <h1>Щукін · <span>якорі на пробій</span></h1>
+  <h1>Щукін · <span>нейтральний хедж</span></h1>
   <div style="display:flex;gap:8px"><span class="badge" id="keys">—</span><span class="badge" id="runBadge">СТОП</span></div>
 </header>
 <div class="wrap">
@@ -71,8 +71,8 @@ async function act(what) {
 function toast(t) { const d = document.createElement("div"); d.textContent = t; d.style.cssText = "position:fixed;right:16px;bottom:16px;background:#12161c;border:1px solid #2b3139;border-radius:8px;padding:10px 14px;z-index:9;max-width:360px"; document.body.appendChild(d); setTimeout(() => d.remove(), 4000); }
 $("go").onclick = () => {
   if (S && S.bot.running) return act("stop");
-  const c = S && S.bot.cfg || {};
-  if (confirm(`Запустити авто-торгівлю РЕАЛЬНИМИ ордерами?\nМонету бот обере сам (найрухливіша) · якорі ±${c.step}% · тейк ${c.step}% · залог ≈${c.usdt} USDT на ногу × плече ${c.lev}`)) act("start");
+  const c = S && S.bot.cfg || {}, B2 = S && S.bot || {};
+  if (confirm(`Запустити авто-торгівлю РЕАЛЬНИМИ ордерами?\nМонету бот обере сам (найрухливіша) · лонг і шорт одночасно · розумний крок/тейк за волатильністю (зараз ≈${B2.step}%) · залог ≈${c.usdt} USDT на ногу × плече ${c.lev}`)) act("start");
 };
 function render() {
   if (!S) return; const B = S.bot, c = B.cfg;
@@ -139,8 +139,8 @@ load(); setInterval(load, 2000);
   function lines() {   // мои лимитки/уровни из состояния бота
     const out = [], S = window.S; if (!S || !S.bot) return out;
     const r = S.bot.rows.find(x => x.sym === sym); if (!r) return out;
-    if (r.up) out.push({ p: r.up, c: "#0ecb81", d: [5, 4], n: "BUY пробой" });
-    if (r.dn) out.push({ p: r.dn, c: "#f6465d", d: [5, 4], n: "SELL пробой" });
+    if (r.up) out.push({ p: r.up, c: "#0ecb81", d: [5, 4], n: "BUY заявка" });
+    if (r.dn) out.push({ p: r.dn, c: "#f6465d", d: [5, 4], n: "SELL заявка" });
     for (const p of r.pos) {
       const L = p.side === "Buy", dir = L ? 1 : -1;
       out.push({ p: p.avg, c: "#f0b90b", d: [], n: (L ? "LONG" : "SHORT") + " вход" });
@@ -179,7 +179,7 @@ load(); setInterval(load, 2000);
     }
     const yl = y(last), upc = vis[vis.length - 1].c >= vis[vis.length - 1].o; ctx.strokeStyle = "#eaecef"; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(0, yl); ctx.lineTo(cw, yl); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = upc ? "#0ecb81" : "#f6465d"; ctx.fillRect(cw, yl - 8, PR, 16); ctx.fillStyle = "#000"; ctx.fillText(fx(last, 6), cw + 4, yl);
-    $("cLegend").innerHTML = '<span style="color:#0ecb81">▬ BUY пробой</span> · <span style="color:#f6465d">▬ SELL пробой</span> · <span style="color:#f0b90b">▬ вход</span> · <span style="color:#a855f7">▬ лимит выхода / микро-тейк</span> · <span style="color:#2dd4bf">▬ трейлинг</span> · свеча ' + tf + ' с, объём внизу';
+    $("cLegend").innerHTML = '<span style="color:#0ecb81">▬ BUY заявка</span> · <span style="color:#f6465d">▬ SELL заявка</span> · <span style="color:#f0b90b">▬ вход</span> · <span style="color:#a855f7">▬ лимит выхода / микро-тейк</span> · <span style="color:#2dd4bf">▬ трейлинг</span> · свеча ' + tf + ' с, объём внизу';
   }
   function panels() {
     const S = window.S, last = C.length ? C[C.length - 1].c : null;
@@ -194,8 +194,8 @@ load(); setInterval(load, 2000);
     if ($("cTape")) $("cTape").innerHTML = TR.slice(-40).reverse().map(x => `<tr><td class="mut">${new Date(x.ts).toLocaleTimeString("ru-RU")}</td><td class="${x.side === "Buy" ? "up" : "dn"}">${x.px}</td><td>${x.qty}</td></tr>`).join("");
     const r = S && S.bot && S.bot.rows.find(x => x.sym === sym), o = [];
     if (r) {
-      if (r.up) o.push(`<tr><td class="up">BUY пробой (триггер)</td><td>${fx(r.up)}</td><td class="mut">${last ? ((r.up / last - 1) * 100).toFixed(2) + "%" : ""}</td></tr>`);
-      if (r.dn) o.push(`<tr><td class="dn">SELL пробой (триггер)</td><td>${fx(r.dn)}</td><td class="mut">${last ? ((r.dn / last - 1) * 100).toFixed(2) + "%" : ""}</td></tr>`);
+      if (r.up) o.push(`<tr><td class="up">BUY заявка (триггер)</td><td>${fx(r.up)}</td><td class="mut">${last ? ((r.up / last - 1) * 100).toFixed(2) + "%" : ""}</td></tr>`);
+      if (r.dn) o.push(`<tr><td class="dn">SELL заявка (триггер)</td><td>${fx(r.dn)}</td><td class="mut">${last ? ((r.dn / last - 1) * 100).toFixed(2) + "%" : ""}</td></tr>`);
       for (const p of r.pos) {
         const L = p.side === "Buy", d = L ? 1 : -1;
         o.push(`<tr><td class="${L ? "up" : "dn"}"><b>${L ? "LONG" : "SHORT"}</b> ${p.size}</td><td>вход ${fx(p.avg)}</td><td class="${p.upnl >= 0 ? "up" : "dn"}">${p.upnl >= 0 ? "+" : ""}${(+p.upnl).toFixed(3)} $</td></tr>`);

@@ -110,7 +110,7 @@
     <div class="panel">
       <div class="stats" id="stats"></div>
       <div class="tbl"><table>
-        <thead><tr><th>Монета</th><th>Цена</th><th>Диапазон</th><th>Пробой ↑ / ↓</th><th>Позиция</th><th>Вход</th><th>Стоп</th><th>Трейлинг</th><th>PnL</th></tr></thead>
+        <thead><tr><th>Монета</th><th>Цена</th><th>Диапазон</th><th>Пробой ↑ / ↓</th><th>Позиция</th><th>Вход</th><th>Мин. выход</th><th>Тейк / трейлинг</th><th>PnL</th></tr></thead>
         <tbody id="coinsBody"><tr><td colspan="9" class="mut">Нажмите «СТАРТ»</td></tr></tbody>
       </table></div>
     </div>
@@ -183,7 +183,7 @@ function render() {
   $("coinsBody").innerHTML = B.rows.length ? B.rows.map(r => {
     const rng = r.hi && r.lo ? ((r.hi / r.lo - 1) * 100).toFixed(2) + "%" : "—";
     if (!r.pos.length) return `<tr><td><b>${esc(sh(r.sym))}</b></td><td>${f(r.last)}</td><td>${rng}</td><td><span class="up">↑ ${f(r.up)}</span> / <span class="dn">↓ ${f(r.dn)}</span></td><td class="mut" colspan="5">на взводе</td></tr>`;
-    return r.pos.map(p => `<tr><td><b>${esc(sh(r.sym))}</b></td><td>${f(r.last)}</td><td>${rng}</td><td class="mut">—</td><td>${p.side === "Buy" ? '<span class="up">LONG</span>' : '<span class="dn">SHORT</span>'} ${f(p.size)}</td><td>${f(p.avg)}</td><td class="dn">${f(p.sl)}</td><td class="up">${p.trail ? f(p.trail) : "ждёт"}</td><td class="${p.upnl >= 0 ? "up" : "dn"}">${p.upnl >= 0 ? "+" : ""}${(+p.upnl).toFixed(3)}</td></tr>`).join("");
+    return r.pos.map(p => `<tr><td><b>${esc(sh(r.sym))}</b></td><td>${f(r.last)}</td><td>${rng}</td><td class="mut">—</td><td>${p.side === "Buy" ? '<span class="up">LONG</span>' : '<span class="dn">SHORT</span>'} ${f(p.size)}</td><td>${f(p.avg)}</td><td class="up">${p.sl ? f(p.sl) : (p.lock ? f(p.lock) + (p.beOn ? " 🔒" : "") : "—")}</td><td class="up">${p.trail ? "🎯 " + f(p.trail) + " (отступ " + p.gap + "%)" : (p.beOn ? "защита; трейлинг с " + f(p.trailAt) : "защита с " + f(p.beAt) + " · трейлинг с " + f(p.trailAt))}</td><td class="${p.upnl >= 0 ? "up" : "dn"}">${p.upnl >= 0 ? "+" : ""}${(+p.upnl).toFixed(3)}</td></tr>`).join("");
   }).join("") : `<tr><td colspan="9" class="mut">${B.running ? "ищу монеты в диапазоне…" : "Нажмите «СТАРТ»"}</td></tr>`;
   { const P = B.pnl || {}, money = (v) => (v >= 0 ? "+" : "") + (+v || 0).toFixed(2) + " USDT";
     const set = (id, v) => { $(id).textContent = money(v); $(id).style.color = v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : "var(--text)"; $(id + "Box").className = "box" + (v > 0 ? " pos" : v < 0 ? " neg" : ""); };

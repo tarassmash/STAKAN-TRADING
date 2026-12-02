@@ -223,6 +223,9 @@ function create(host) {
   // стоп за пробитым уровнем — ЛИМИТНЫЙ (условная лимитка на бирже); трейлинг ведёт бот и выходит тоже ЛИМИТКОЙ. Маркета нет.
   const PLUS_ONLY = () => CFG.plusOnly !== false;                    // по умолчанию ВКЛ: закрываю только в плюс
 const MIN_PLUS = +process.env.MIN_PLUS_PCT || 0.15;                // минимальный плюс от входа (покрывает комиссии), %
+const BE_ARM = +process.env.BE_ARM_PCT || 0.6;                      // когда прибыль (максимум) дошёл до +BE_ARM % — включается защита плюса
+const BE_LOCK = +process.env.BE_LOCK_PCT || 0.3;                    // защита: выход не ниже +BE_LOCK % от входа
+const TRAIL_RATIO = +process.env.TRAIL_RATIO || 0.25;               // трейлинг отдаёт не больше этой доли набранного хода (но не меньше trailGap)
 const EMERGENCY = +process.env.EMERGENCY_STOP_PCT || 0;            // аварийный выход при минусе, % от входа; 0 = выкл (только в плюс)
 const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены срабатывания — чтобы лимитка исполнилась на резком движении
   async function protect(p, tr) {
@@ -231,7 +234,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     if (PLUS_ONLY()) {   // ВЫХОД ТОЛЬКО В ПЛЮС: стопа нет ни у бота, ни на бирже; выход — трейлинг лимиткой выше входа + комиссии
       tr.protected = true; saveTrades();
       try { await post("/v5/position/trading-stop", { category: "linear", symbol: p.sym, tpslMode: "Full", stopLoss: "0", positionIdx: p.idx }); } catch (e) { /* стопа и не было */ }
-      log(`${short(p.sym)}: режим «только в плюс» — стопа нет; выход трейлингом ${CFG.trailGap}% с +${CFG.trailStart}%, лимитка не хуже входа +${MIN_PLUS}%${EMERGENCY > 0 ? " · аварийный выход при −" + EMERGENCY + "%" : ""}`, "info");
+      log(`${short(p.sym)}: «только в плюс», стопа нет. План выхода: с +${BE_ARM}% — защита (выход не ниже +${BE_LOCK}%); с +${CFG.trailStart}% — трейлинг, отступ = большее из ${CFG.trailGap}% и ${Math.round(TRAIL_RATIO * 100)}% набранного хода${EMERGENCY > 0 ? " · аварийный выход при −" + EMERGENCY + "%" : ""}. Выход всегда лимиткой.`, "info");
       return;
     }
     const sl = rnd(level * (1 - d * CFG.stopBuf / 100), i.tick, L ? "down" : "up");
@@ -254,7 +257,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
   async function exitLimit(p, tr, why) {
     const i = await inst(p.sym), L = p.side === "Buy", px = coin(p.sym).last || p.mark;
     let target = px;
-    if (PLUS_ONLY() && why !== "аварийный") { const floor = tr.entry * (1 + (L ? 1 : -1) * MIN_PLUS / 100); target = L ? Math.max(px, floor) : Math.min(px, floor); }   // лимитка выхода не хуже входа + комиссии
+    if (PLUS_ONLY() && why !== "аварийный") { const floor = tr.entry * (1 + (L ? 1 : -1) * (tr.beOn ? Math.max(MIN_PLUS, BE_LOCK) : MIN_PLUS) / 100); target = L ? Math.max(px, floor) : Math.min(px, floor); }   // лимитка выхода не хуже входа + комиссии
     const price = rnd(target, i.tick, L ? "down" : "up");
     if (tr.exitId) {
       if (Math.abs(+price - tr.exitPx) < +i.tick / 2) return;
@@ -271,8 +274,11 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
   async function manage(p, tr) {
     const L = p.side === "Buy", d = L ? 1 : -1, px = coin(p.sym).last || p.mark; if (!px) return;
     const best = L ? tr.maxPx : tr.minPx;
+    const run = d * (best / tr.entry - 1) * 100;   // лучший ход в плюс от входа, %
+    if (PLUS_ONLY() && !tr.beOn && run >= BE_ARM) { tr.beOn = true; saveTrades(); log(`${short(p.sym)}: 🔒 +${run.toFixed(2)}% — защита плюса: выйду не ниже +${BE_LOCK}% от входа (${fmt(tr.entry * (1 + d * BE_LOCK / 100))}), дальше трейлинг с +${CFG.trailStart}%`, "ok"); }
+    if (tr.beOn && !tr.exitId) { const lock = tr.entry * (1 + d * BE_LOCK / 100); if (L ? px <= lock : px >= lock) { tr.exitWhy = "защита плюса"; return exitLimit(p, tr, "защита плюса"); } }
     if (!tr.trailOn && d * (best / tr.entry - 1) * 100 >= CFG.trailStart) { tr.trailOn = true; saveTrades(); log(`${short(p.sym)}: 🎯 трейлинг включён: ${L ? "максимум" : "минимум"} ${fmt(best)} (+${CFG.trailStart}% от входа), выход на откате ${CFG.trailGap}% — лимиткой`, "ok"); }
-    if (tr.trailOn) tr.trailLvl = best * (1 - d * CFG.trailGap / 100);
+    if (tr.trailOn) { const gap = Math.max(CFG.trailGap, run * TRAIL_RATIO); tr.trailGap = +gap.toFixed(2); tr.trailLvl = best * (1 - d * gap / 100); if (PLUS_ONLY()) { const lock = tr.entry * (1 + d * BE_LOCK / 100); tr.trailLvl = L ? Math.max(tr.trailLvl, lock) : Math.min(tr.trailLvl, lock); } }   // отступ растёт с ходом: тренд не режем рано, но отдаём не больше доли хода
     if (PLUS_ONLY()) {
       if (p.sl > 0 && !tr.slCleared) { tr.slCleared = true; saveTrades(); try { await post("/v5/position/trading-stop", { category: "linear", symbol: p.sym, tpslMode: "Full", stopLoss: "0", positionIdx: p.idx }); log(`${short(p.sym)}: старый стоп на бирже снят — закрываю только в плюс`, "info"); } catch (e) { /* уже нет */ } }
       if (EMERGENCY > 0 && d * (px / tr.entry - 1) * 100 <= -EMERGENCY) { tr.exitWhy = "аварийный"; return exitLimit(p, tr, "аварийный"); }
@@ -390,7 +396,7 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     if (CFG.live && !keys()) return "Нет BYBIT_API_KEY / BYBIT_API_SECRET в Railway → Variables";
     running = true; lsSet("bo.running", true);
     if (!STAT.since) { STAT.since = now(); STAT.doneUntil = STAT.since; saveStat(); }
-    log(`СТАРТ ${isLive() ? "LIVE" : "(только сигналы)"}: пробои диапазона ${CFG.lookback} мин в обе стороны на ${CFG.maxCoins} монетах · залог ${CFG.usdt} USDT × плечо ${CFG.lev} · до ${CFG.maxPos} позиций · стоп ${CFG.stopBuf}% за уровнем · трейлинг с +${CFG.trailStart}%, отступ ${CFG.trailGap}%${CFG.oiOn ? " · фильтр OI" : ""}${CFG.turbo ? " · ⚡ турбо" : ""}`, "ok");
+    log(`СТАРТ ${isLive() ? "LIVE" : "(только сигналы)"}: пробои диапазона ${CFG.lookback} мин в обе стороны на ${CFG.maxCoins} монетах · залог ${CFG.usdt} USDT × плечо ${CFG.lev} · до ${CFG.maxPos} позиций · ${PLUS_ONLY() ? "без стопа, только в плюс" : "стоп " + CFG.stopBuf + "% за уровнем"} · трейлинг с +${CFG.trailStart}%, отступ ${CFG.trailGap}%${CFG.oiOn ? " · фильтр OI" : ""}${CFG.turbo ? " · ⚡ турбо" : ""}`, "ok");
     jlog("start", { cfg: CFG });
     schedule();
     if (isLive()) { try { await pollPositions(); } catch (e) { /* следующий опрос */ } }
@@ -438,7 +444,8 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     const rows = syms.map(s => {
       const e = ENTRY[s] || {}, ps = posOf(s);
       return { sym: s, last: coin(s).last, hi: e.hi, lo: e.lo, up: e.Buy ? e.Buy.trig : null, dn: e.Sell ? e.Sell.trig : null,
-        pos: ps.map(p => { const tr = TRADES[p.sym + "|" + p.side] || {}; return { side: p.side, size: p.size, avg: p.avg, upnl: p.upnl, sl: tr.sl || p.sl, trail: tr.trailOn ? tr.trailLvl : null, exit: tr.exitPx || null }; }) };
+        pos: ps.map(p => { const tr = TRADES[p.sym + "|" + p.side] || {}; return { side: p.side, size: p.size, avg: p.avg, upnl: p.upnl, sl: PLUS_ONLY() ? 0 : (tr.sl || p.sl), trail: tr.trailOn ? tr.trailLvl : null, exit: tr.exitPx || null,
+          lock: PLUS_ONLY() && tr.entry ? tr.entry * (1 + (p.side === "Buy" ? 1 : -1) * (tr.beOn ? BE_LOCK : MIN_PLUS) / 100) : null, beOn: !!tr.beOn, trailAt: tr.entry ? tr.entry * (1 + (p.side === "Buy" ? 1 : -1) * CFG.trailStart / 100) : null, beAt: tr.entry ? tr.entry * (1 + (p.side === "Buy" ? 1 : -1) * BE_ARM / 100) : null, gap: tr.trailGap || CFG.trailGap }; }) };
     });
     const unreal = Object.values(POS).reduce((a, p) => a + (p.upnl || 0), 0), realized = STAT.realized || 0;
     const pnl = { since: STAT.since, realized: +realized.toFixed(4), unreal: +unreal.toFixed(4), total: +(realized + unreal).toFixed(4), closed: STAT.closed || 0 };

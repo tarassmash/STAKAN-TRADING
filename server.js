@@ -111,6 +111,7 @@ async function act(b) {
   if (what === "start") return await BOT.start();
   if (what === "stop") return await BOT.stop();
   if (what === "reset") return BOT.resetStats();
+  if (what === "defaults") return BOT.resetCfg();
   if (what === "oiOn") { const on = !BOT.view().cfg.oiOn; BOT.setCfg({ oiOn: on }); return on ? "📉 Пробой только когда открытый интерес монеты растёт" : "📉 Фильтр OI выключен"; }
   if (what === "pick") return BOT.setPick(b.sym);
   if (what === "turbo") return BOT.setTurbo(!BOT.view().cfg.turbo);

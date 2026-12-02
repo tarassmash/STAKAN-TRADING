@@ -416,6 +416,14 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
   }
 
   // ---------------- команды ----------------
+  function resetCfg() {   // усі числові параметри — до значень за замовчуванням; LIVE і вибрана монета лишаються
+    for (const k of NUMS) if (k in DEF) CFG[k] = DEF[k];
+    CFG.oiOn = false; CFG.oiPct = 0;
+    if (+process.env.LEVERAGE > 0) CFG.lev = +process.env.LEVERAGE;
+    for (const c of Object.values(C)) c.lev = false;
+    saveCfg(); jlog("cfg", { changed: ["defaults"] }); log("↺ Параметри скинуто до значень за замовчуванням", "info");
+    return "Параметри скинуто до значень за замовчуванням";
+  }
   function setCfg(o) {
     const ch = [];
     if (CFG.turbo && !o._turbo) { o = Object.assign({}, o); for (const k of Object.keys(TURBO)) delete o[k]; }   // пока турбо ВКЛ, его параметры с формы не перетираются
@@ -534,6 +542,6 @@ const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены с�
     if (running) log("Сервер перезапущен — бот продолжает торговать пробои", "ok");
     schedule(); if (running) scan().catch(() => {});
   })();
-  return { start, stop, setCfg, setTurbo, setPick, resetStats, view, days, journalPath };
+  return { start, stop, setCfg, resetCfg, setTurbo, setPick, resetStats, view, days, journalPath };
 }
 module.exports = { create };

@@ -220,10 +220,19 @@ function create(host) {
     for (const key of Object.keys(TRADES)) if (!seen[key]) await closeTrade(key);
   }
   // стоп за пробитым уровнем — ЛИМИТНЫЙ (условная лимитка на бирже); трейлинг ведёт бот и выходит тоже ЛИМИТКОЙ. Маркета нет.
-  const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены срабатывания — чтобы лимитка исполнилась на резком движении
+  const PLUS_ONLY = () => CFG.plusOnly !== false;                    // по умолчанию ВКЛ: закрываю только в плюс
+const MIN_PLUS = +process.env.MIN_PLUS_PCT || 0.15;                // минимальный плюс от входа (покрывает комиссии), %
+const EMERGENCY = +process.env.EMERGENCY_STOP_PCT || 0;            // аварийный выход при минусе, % от входа; 0 = выкл (только в плюс)
+const SL_SLIP = 0.3;   // лимит стопа на 0.3 % хуже цены срабатывания — чтобы лимитка исполнилась на резком движении
   async function protect(p, tr) {
     const i = await inst(p.sym), L = p.side === "Buy", d = L ? 1 : -1;
     const level = tr.level || p.avg;
+    if (PLUS_ONLY()) {   // ВЫХОД ТОЛЬКО В ПЛЮС: стопа нет ни у бота, ни на бирже; выход — трейлинг лимиткой выше входа + комиссии
+      tr.protected = true; saveTrades();
+      try { await post("/v5/position/trading-stop", { category: "linear", symbol: p.sym, tpslMode: "Full", stopLoss: "0", positionIdx: p.idx }); } catch (e) { /* стопа и не было */ }
+      log(`${short(p.sym)}: режим «только в плюс» — стопа нет; выход трейлингом ${CFG.trailGap}% с +${CFG.trailStart}%, лимитка не хуже входа +${MIN_PLUS}%${EMERGENCY > 0 ? " · аварийный выход при −" + EMERGENCY + "%" : ""}`, "info");
+      return;
+    }
     const sl = rnd(level * (1 - d * CFG.stopBuf / 100), i.tick, L ? "down" : "up");
     const slLim = rnd(+sl * (1 - d * SL_SLIP / 100), i.tick, L ? "down" : "up");
     tr.sl = +sl; tr.slLim = +slLim; saveTrades();
@@ -243,7 +252,9 @@ function create(host) {
   // выход ЛИМИТКОЙ reduce-only по текущей цене; не исполнилась — каждые 3 с переставляется за ценой
   async function exitLimit(p, tr, why) {
     const i = await inst(p.sym), L = p.side === "Buy", px = coin(p.sym).last || p.mark;
-    const price = rnd(px, i.tick, L ? "down" : "up");
+    let target = px;
+    if (PLUS_ONLY() && why !== "аварийный") { const floor = tr.entry * (1 + (L ? 1 : -1) * MIN_PLUS / 100); target = L ? Math.max(px, floor) : Math.min(px, floor); }   // лимитка выхода не хуже входа + комиссии
+    const price = rnd(target, i.tick, L ? "down" : "up");
     if (tr.exitId) {
       if (Math.abs(+price - tr.exitPx) < +i.tick / 2) return;
       try { await post("/v5/order/amend", { category: "linear", symbol: p.sym, orderId: tr.exitId, price, qty: String(p.size) }); tr.exitPx = +price; saveTrades(); return; }
@@ -261,8 +272,13 @@ function create(host) {
     const best = L ? tr.maxPx : tr.minPx;
     if (!tr.trailOn && d * (best / tr.entry - 1) * 100 >= CFG.trailStart) { tr.trailOn = true; saveTrades(); log(`${short(p.sym)}: 🎯 трейлинг включён: ${L ? "максимум" : "минимум"} ${fmt(best)} (+${CFG.trailStart}% от входа), выход на откате ${CFG.trailGap}% — лимиткой`, "ok"); }
     if (tr.trailOn) tr.trailLvl = best * (1 - d * CFG.trailGap / 100);
+    if (PLUS_ONLY()) {
+      if (p.sl > 0 && !tr.slCleared) { tr.slCleared = true; saveTrades(); try { await post("/v5/position/trading-stop", { category: "linear", symbol: p.sym, tpslMode: "Full", stopLoss: "0", positionIdx: p.idx }); log(`${short(p.sym)}: старый стоп на бирже снят — закрываю только в плюс`, "info"); } catch (e) { /* уже нет */ } }
+      if (EMERGENCY > 0 && d * (px / tr.entry - 1) * 100 <= -EMERGENCY) { tr.exitWhy = "аварийный"; return exitLimit(p, tr, "аварийный"); }
+    }
     if (tr.exitId) return exitLimit(p, tr, tr.exitWhy || "выход");
     if (tr.trailOn && (L ? px <= tr.trailLvl : px >= tr.trailLvl)) { tr.exitWhy = "трейлинг"; return exitLimit(p, tr, "трейлинг"); }
+    if (PLUS_ONLY()) return;
     if (tr.sl && (L ? px <= tr.slLim : px >= tr.slLim)) {   // цена ушла дальше лимита стопа — стоп-лимит может не исполниться, догоняю лимиткой
       if (!tr.slAt) { tr.slAt = now(); saveTrades(); return; }
       if (now() - tr.slAt > 5000) { tr.exitWhy = "стоп"; return exitLimit(p, tr, "стоп"); }

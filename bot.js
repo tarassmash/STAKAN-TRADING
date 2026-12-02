@@ -531,7 +531,7 @@ function create(host) {
   async function closeTrade(sym, pos, simPnl) {
     const tr = TRADES[sym]; if (!tr) return;
     let pnl = simPnl;
-    if (pnl == null && isLive()) { try { const r = await priv("GET", "/v5/position/closed-pnl", { category: "linear", symbol: sym, startTime: tr.open - 60000, limit: 50 }); pnl = (r.list || []).reduce((a, x) => a + (+x.closedPnl || 0), 0); } catch (e) { pnl = null; } }
+    if (pnl == null && isLive()) { try { const r = await priv("GET", "/v5/position/closed-pnl", { category: "linear", symbol: sym, startTime: tr.open - 60000, limit: 50 }); pnl = (r.list || []).filter(x => ((x.side === "Buy" ? "Sell" : "Buy") === tr.side || !x.side) && +x.updatedTime >= tr.open).reduce((a, x) => a + (+x.closedPnl || 0), 0); } catch (e) { pnl = null; } }   // only THIS trade's closes: its side, after it opened (no double count of the neighbours)
     const avg = pos ? pos.avg : tr.first, hold = (now() - tr.open) / 60000;
     jlog("trade", Object.assign({}, tr, { close: now(), holdMin: +hold.toFixed(1), avg, adverse: +((tr.side === "Buy" ? 1 - tr.minPx / avg : tr.maxPx / avg - 1) * 100).toFixed(2), best: +((tr.side === "Buy" ? tr.maxPx / avg - 1 : 1 - tr.minPx / avg) * 100).toFixed(2), pnl: pnl == null ? null : +(+pnl).toFixed(4) }));
     delete TRADES[sym]; saveTrades();

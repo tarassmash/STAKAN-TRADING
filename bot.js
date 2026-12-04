@@ -8,7 +8,7 @@
 "use strict";
 
 // ГОТОВІ ПАРАМЕТРИ (змінюються тільки змінними на Railway): крок і тейк 1 %, плече 3, залог на ногу = 10 % балансу, монета — найрухливіша зі списку.
-const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 10, MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
+const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 1, ANCHOR = +process.env.ANCHOR_PCT || 1, FOLLOW = +process.env.ANCHOR_FOLLOW_PCT || 0.15, MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
 const STEP = +process.env.STEP_PCT || 0.5, LEV = +process.env.LEVERAGE || 3, USDT_PCT = +process.env.USDT_PCT || 10, MIN_TURN = (+process.env.MIN_TURN_M || 30) * 1e6, REPICK_MIN = +process.env.REPICK_MIN || 15;
 const DEF = { sym: "", step: STEP, usdt: 5, lev: LEV };
 const SLIP = 0.2;   // лімітна ціна входу не далі 0.2 % за тригером
@@ -116,6 +116,7 @@ function create(host) {
   const STEPS = {}, LEGSTEP = lsGet("an.legstep", {});
   async function smartStep(sym) {
     if (process.env.STEP_PCT) return +process.env.STEP_PCT;   // фіксований крок, якщо заданий вручну
+    if (ANCHOR > 0) return ANCHOR;   // одна монета: якір і тейк по ANCHOR % (1 %)
     const m = STEPS[sym]; if (m && now() - m.at < 60000) return m.v;
     try {
       const r = await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: 30 } });
@@ -179,11 +180,11 @@ function create(host) {
             const best = L ? bid[sym] : ask[sym];
             if (running && mine && !paused && best > 0) {
               await ensureLev(sym, c);
-              const price = rnd(best, i.tick, L ? "down" : "up"), en = entries[S][0];
+              const price = rnd(best * (1 - d * ANCHOR / 100), i.tick, L ? "down" : "up"), en = entries[S][0];   // якір: лімітка PostOnly за ANCHOR % від ціни (лонг нижче, шорт вище)
               if (!en) {   // maker-вхід: лімітка PostOnly по краю стакана — без маркета і без комісії тейкера
                 try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price, timeInForce: "PostOnly", qty: String(qtyFor(i, best)), positionIdx: idxFor(c, S), orderLinkId: "an_e" + now() + Math.floor(Math.random() * 1e4) }); }
                 catch (e) { errLog(c, "e" + S, `${short(sym)}: вхід ${L ? "лонг" : "шорт"} @ ${price}: ${e.message}`); }
-              } else if (Math.abs(+en.price - +price) >= +i.tick * 2 && now() - (+en.createdTime || 0) > 4000) {   // ціна пішла — заявка слідує за краєм стакана
+              } else if (Math.abs(+en.price - +price) >= Math.max(+i.tick * 2, price * FOLLOW / 100) && now() - (+en.createdTime || 0) > 4000) {   // ціна пішла — заявка слідує за краєм стакана
                 try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: en.orderId, price }); } catch (e) { /* виконалась */ }
               }
             } else if (!running || paused) { for (const o of entries[S]) if (!running) await cancel(sym, o.orderId); }
@@ -193,7 +194,7 @@ function create(host) {
           pos: ["Buy", "Sell"].filter(S => legs[S]).map(S => ({ side: S, size: legs[S].size, avg: legs[S].avg, upnl: legs[S].upnl, exit: exits[S][0] ? +exits[S][0].price : legs[S].avg * (1 + (S === "Buy" ? 1 : -1) * (LEGSTEP[sym + "|" + S] || step) / 100), lock: null, beOn: false, trail: null })) });
         if (!mine && !legs.Buy && !legs.Sell && !od.some(o => /^an_/.test(o.orderLinkId || ""))) HELD.delete(sym);
       }
-      if (running && (SYMS().length < nCoins() || now() - pickedAt > REPICK_MIN * 60000)) await pickCoins(busyNow);   // добираю монети до N / оновлюю вільні
+      if (running && (SYMS().length !== nCoins() || now() - pickedAt > REPICK_MIN * 60000)) await pickCoins(busyNow);   // добираю монети до N / оновлюю вільні
       VIEW.rows = rows; VIEW.err = ""; saveHeld();
       await refreshPnl(false);
     } catch (e) { VIEW.err = e.message; if (!tick.last || now() - tick.last > 30000) { tick.last = now(); log("Цикл: " + e.message, "err"); } }

@@ -87,7 +87,8 @@ function create(host) {
   let accAt = 0, EQ = 0, pickedAt = lsGet("an.pickedAt", 0);
   // скільки монет і який залог на ногу: TOTAL_PCT % балансу ділиться порівну на 2·N ніг (лонг+шорт на кожній монеті)
   const nCoins = () => EQ > 0 ? Math.max(1, Math.min(NMAX, Math.floor(EQ * TOTAL_PCT / 100 * CFG.lev / (2 * MIN_LEG_NOT)))) : 1;
-  const legUsdt = () => Math.max(1, +(EQ * TOTAL_PCT / 100 / (2 * nCoins())).toFixed(2));
+  const MAX_LEG = +process.env.MAX_LEG_USDT || 100;   // стеля: на одну ногу не більше 100 USDT маржі
+  const legUsdt = () => Math.max(1, Math.min(MAX_LEG, +(EQ * TOTAL_PCT / 100 / (2 * nCoins())).toFixed(2)));
   async function refreshAcc() {
     if (now() - accAt < 30000) return; accAt = now();
     try { const w = await priv("GET", "/v5/account/wallet-balance", { accountType: "UNIFIED" }); const a = (w.list || [])[0] || {}; EQ = +a.totalEquity || EQ; if (EQ > 0) CFG.usdt = legUsdt(); } catch (e) { /* лишаю старе */ }

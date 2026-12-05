@@ -87,7 +87,8 @@ function create(host) {
   let accAt = 0, EQ = 0, pickedAt = lsGet("an.pickedAt", 0);
   // скільки монет і який залог на ногу: TOTAL_PCT % балансу ділиться порівну на 2·N ніг (лонг+шорт на кожній монеті)
   const nCoins = () => EQ > 0 ? Math.max(1, Math.min(NMAX, Math.floor(EQ * TOTAL_PCT / 100 * CFG.lev / (2 * MIN_LEG_NOT)))) : 1;
-  const MAX_LEG = +process.env.MAX_LEG_USDT || 100;   // стеля: на одну ногу не більше 100 USDT маржі
+  const MAX_POS = +process.env.MAX_POS_USDT || 50, TRANCHES = +process.env.TRANCHES || 2;   // позиція набирається за TRANCHES входи, разом маржі не більше MAX_POS USDT
+  const MAX_LEG = Math.min(+process.env.MAX_LEG_USDT || 100, MAX_POS / TRANCHES);   // стеля: на одну ногу не більше 100 USDT маржі
   const legUsdt = () => Math.max(1, Math.min(MAX_LEG, +(EQ * TOTAL_PCT / 100 / (2 * nCoins())).toFixed(2)));
   async function refreshAcc() {
     if (now() - accAt < 30000) return; accAt = now();
@@ -196,7 +197,15 @@ function create(host) {
             if (!prev || !prev[S]) { LEGSTEP[key] = step; lsSet("an.legstep", LEGSTEP); delete PEAK[key]; delete EXITING[key]; log(mine ? `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ПРОБІЙ ${leg.size} @ ${fmt(leg.avg)} · трейлінг-тейк (старт +${ARM}%, відкат ${TRAIL_R * 100}% від піку, мін. плюс +${MIN_PLUS}%)` : `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ${leg.size} @ ${fmt(leg.avg)} · тейк +${step}% @ ${fmt(leg.avg * (1 + d * step / 100))}`, "ok"); }
             for (const o of entries[S]) await cancel(sym, o.orderId);   // нога є — другу заявку входу знімаю
             const st = LEGSTEP[key] || step, price = mine ? exitPx(key, leg, L, d, i, sym, bid[sym], ask[sym]) : rnd(leg.avg * (1 + d * st / 100), i.tick, L ? "up" : "down"), ex = exits[S];
-            if (mine) for (const o of trigs[S]) await cancel(sym, o.orderId);
+            if (mine) {   // добір: один додатковий тригер у той самий бік (на ANCHOR % далі), поки набрано менше за TRANCHES частин і в межах MAX_POS
+              const used = leg.size * leg.avg / (CFG.lev || 1), canAdd = running && !paused && used + CFG.usdt * 0.6 <= MAX_POS && used < CFG.usdt * (TRANCHES - 0.5);
+              const at = rnd(leg.avg * (1 + d * ANCHOR / 100), i.tick, L ? "up" : "down"), tg = trigs[S];
+              for (let k = canAdd ? 1 : 0; k < tg.length; k++) await cancel(sym, tg[k].orderId);
+              if (canAdd && !tg.length && (L ? c.last < +at : c.last > +at)) {
+                try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price: rnd(+at * (1 + d * ESLIP / 100), i.tick, L ? "down" : "up"), timeInForce: "GTC", qty: String(qtyFor(i, +at)), triggerPrice: at, triggerDirection: L ? 1 : 2, triggerBy: "LastPrice", positionIdx: idxFor(c, S), orderLinkId: "an_t" + now() + Math.floor(Math.random() * 1e4) }); log(`${short(sym)}: добір ${L ? "лонг" : "шорт"} @ ${at} (маржа зараз ${used.toFixed(1)} з ${MAX_POS} USDT)`, "info"); }
+                catch (e) { errLog(c, "a" + S, `${short(sym)}: добір @ ${at}: ${e.message}`); }
+              }
+            }
             for (let k = 1; k < ex.length; k++) await cancel(sym, ex[k].orderId);   // зайві виходи
             if (!ex.length) {
               try { await post("/v5/order/create", { category: "linear", symbol: sym, side: L ? "Sell" : "Buy", orderType: "Limit", qty: String(leg.size), price, timeInForce: "GTC", reduceOnly: true, positionIdx: leg.idx, orderLinkId: "an_x" + now() + Math.floor(Math.random() * 1e4) }); }

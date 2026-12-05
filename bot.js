@@ -4,6 +4,7 @@
 //  • тейк виконався — нога одразу відкривається знову: у боковику забираємо мікротейки з обох боків, у тренді нога проти руху чекає повернення;
 //  • РОЗУМНИЙ крок і тейк рахуються з поточної волатильності монети (середній розмах 1-хв свічок × SMART_K, у межах STEP_MIN..STEP_MAX);
 //  • запобіжник: відкритий мінус > MAXDD_PCT % балансу — нові ноги не відкриваються, поки ціна не повернеться;
+//  • фільтр BTC: нові входи й добори тільки в бік руху біткоїна;
 //  • ніколи не закриває в мінус, жодних маркет-ордерів і стопів. Закриття тільки лімітками тейка.
 "use strict";
 
@@ -162,6 +163,22 @@ function create(host) {
     return m ? m.v : STEP;
   }
   let paused = false;
+  // фільтр BTC: нові входи й добори тільки в бік біткоїна (ціна BTC проти EMA на 5-хв свічках). Виходи з відкритих позицій фільтр не чіпає.
+  const BTC_ON = process.env.BTC_FILTER !== "0", BTC_EMA = +process.env.BTC_EMA || 20, BTC_BAND = +process.env.BTC_BAND_PCT || 0.1;
+  let btcDir = 0, btcAt = 0, btcTry = 0;   // 1 — вгору (тільки лонги), -1 — вниз (тільки шорти), 0 — ще невідомо (нічого нового)
+  async function refreshBtc() {
+    if (!BTC_ON || now() - btcTry < 15000) return; btcTry = now();
+    try {
+      const r = await bx("/v5/market/kline", { query: { category: "linear", symbol: "BTCUSDT", interval: "5", limit: 100 } });
+      const cl = (r.list || []).map(k => +k[4]).filter(x => x > 0).reverse();   // від старої до нової
+      if (cl.length < BTC_EMA) throw new Error("мало свічок BTC");
+      const a = 2 / (BTC_EMA + 1), ema = cl.reduce((e, x) => e + a * (x - e), cl[0]), px = cl[cl.length - 1];
+      const dir = px > ema * (1 + BTC_BAND / 100) ? 1 : px < ema * (1 - BTC_BAND / 100) ? -1 : btcDir;   // у вузькій смузі біля EMA напрям не міняю
+      if (dir !== btcDir) log(`₿ BTC ${dir > 0 ? "вгору — нові входи й добори тільки в ЛОНГ" : "вниз — нові входи й добори тільки в ШОРТ"} (${fmt(px)} проти EMA${BTC_EMA} ${fmt(ema)})`, "ok");
+      btcDir = dir; btcAt = now();
+    } catch (e) { if (now() - btcAt > 120000) btcDir = 0; }   // даних про BTC нема понад 2 хв — нового не відкриваю
+  }
+  const btcOk = (L) => !BTC_ON || btcDir === (L ? 1 : -1);
   const PEAK = {}, EXITING = {}, HP = {}, HD = {}, HALF_ON = process.env.HALF_TAKE !== "0", HALF_PCT = +process.env.HALF_PCT || 1, HALF_FRAC = +process.env.HALF_FRAC || 0.5;
   // трейлінг-тейк: далекий ліміт (TAKE_FAR %), а коли рух дав ≥ ARM % і ціна відкотилась на TRAIL_R від піку — виходжу лімітом по краю стакана, але тільки в плюс (≥ MIN_PLUS %)
   function exitPx(key, leg, L, d, i, sym, bidPx, askPx, rec) {
@@ -177,7 +194,7 @@ function create(host) {
   async function trigLeg(sym, c, i, S, L, d, anyLeg, trigs, entries) {
     for (const o of entries[S]) await cancel(sym, o.orderId);
     const tg = trigs[S];
-    if (!running || paused || anyLeg || (MODE === "buy" && !L) || (MODE === "sell" && L)) { for (const o of tg) await cancel(sym, o.orderId); return; }   // режим «тільки BUY/SELL» — тригери протилежної сторони не ставлю
+    if (!running || paused || anyLeg || (MODE === "buy" && !L) || (MODE === "sell" && L) || !btcOk(L)) { for (const o of tg) await cancel(sym, o.orderId); return; }   // режим «тільки BUY/SELL» — тригери протилежної сторони не ставлю
     const last = c.last; if (!(last > 0)) return;
     const trig = rnd(last * (1 + d * ANCHOR / 100), i.tick, L ? "up" : "down"), price = rnd(+trig * (1 + d * ESLIP / 100), i.tick, L ? "down" : "up");
     for (let k = 1; k < tg.length; k++) await cancel(sym, tg[k].orderId);
@@ -196,6 +213,7 @@ function create(host) {
     if (busy || !hasKeys()) return; busy = true;
     try {
       await refreshAcc();
+      await refreshBtc();
       if (running && !SYMS().length && now() - pickedAt > 60000) await pickCoins(Object.fromEntries([...HELD].map(x => [x, true])));
       const syms = [...new Set([...SYMS(), ...HELD].filter(Boolean))];
       if (!syms.length) { VIEW.rows = []; return; }
@@ -237,7 +255,7 @@ function create(host) {
             const st = LEGSTEP[key] || step, price = mine ? exitPx(key, leg, L, d, i, sym, bid[sym], ask[sym], filledOfS(leg.size * leg.avg, sizesFor(i)) >= 2) : rnd(leg.avg * (1 + d * st / 100), i.tick, L ? "up" : "down"), ex = exits[S];
             if (mine) {   // добір ПРОТИ руху: PostOnly-лімітка на ADD_PCT % гірше за вхід (знижує середню → вихід у плюс швидший); частин ≤ TRANCHES, номінал ≤ MAX_POS
               const used = leg.size * leg.avg, sz = sizesFor(i), filled = Math.max(1, filledOfS(used, sz)), nxt = sz[filled] || 0, ref = ENTRYPX[key] || leg.avg;   // used — номінал позиції; filled — скільки частин набрано
-              const canAdd = running && !paused && filled >= 1 && filled < TRANCHES && used + nxt <= posCap(i) * 1.05, lvl = filled >= 2 ? ADD2 : ADD_PCT;   // 1-й добір на ADD_PCT %, «крайній» на ADD2_PCT % від входу
+              const canAdd = running && !paused && btcOk(L) && filled >= 1 && filled < TRANCHES && used + nxt <= posCap(i) * 1.05, lvl = filled >= 2 ? ADD2 : ADD_PCT;   // 1-й добір на ADD_PCT %, «крайній» на ADD2_PCT % від входу
               const adds = entries[S].filter(o => /^an_a/.test(o.orderLinkId || "")), edge = L ? bid[sym] : ask[sym];
               const at = rnd(L ? Math.min(ref * (1 - lvl / 100), (edge || 1e18) * 0.9995) : Math.max(ref * (1 + lvl / 100), (edge || 0) * 1.0005), i.tick, L ? "down" : "up");   // запас 0.05% від краю стакана: на швидкому русі застаріла ціна не перетинає книгу і PostOnly не відхиляється
               for (const o of trigs[S]) await cancel(sym, o.orderId);

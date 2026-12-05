@@ -22,6 +22,13 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <label>Трейлінг % (0 = вимк)<input id="trail" inputmode="decimal"></label>
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
+<div class="box"><b>Сітка мікротейків</b> <span class="mut">(монета з поля вгорі; пробійний бот при цьому стає на СТОП)</span><br>
+<label>Рівнів у бік<input id="g_levels" inputmode="numeric"></label>
+<label>Крок = тейк %<input id="g_step" inputmode="decimal"></label>
+<label>USDT на рівень<input id="g_usdt" inputmode="decimal"></label>
+<label>Стоп за краєм %<input id="g_stop" inputmode="decimal"></label>
+<div><button id="gon" style="background:#0d9488">Розкинути сітку</button><button id="goff" style="background:#57534e">Прибрати сітку</button></div>
+<div id="ginfo" class="mut"></div></div>
 <div class="box"><button id="scan" style="background:#7c3aed">🔍 Знайти тренд</button><div id="sres" class="mut"></div></div>
 <div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1s">1с</button><button data-tf="5s">5с</button><button data-tf="15s">15с</button><button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Тригер BUY</th><th>Тригер SELL</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -31,12 +38,17 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <script>
 const $=id=>document.getElementById(id), F={mode:"mode",coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_",trail:"trail"};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
-let filled=false;
+let filled=false,gfilled=false;
+const G=["levels","step","usdt","stop"];
 async function refresh(){
   try{
     const S=await (await fetch("/api/state",{cache:"no-store"})).json(), B=S.bot;
     if(!filled){for(const k in F)$(F[k]).value=k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):k==="mode"?B.cfg.mode||"break":B.cfg[k];filled=true}
     $("top").innerHTML=`${B.running?'<span class="up">ПРАЦЮЄ</span>':'<span class="dn">СТОП</span>'} · баланс ${S.acc.equity==null?"—":S.acc.equity.toFixed(2)} · результат ${B.stat.realized>=0?"+":""}${B.stat.realized.toFixed(2)} USDT · плюс ${B.stat.wins} / мінус ${B.stat.losses}${B.err||S.acc.err?'<br><span class="dn">'+esc(B.err||S.acc.err)+'</span>':""}`;
+    const g=B.grid;
+    if(!gfilled){for(const k of G)$("g_"+k).value=g.cfg[k];gfilled=true}
+    $("gon").disabled=g.on;$("goff").disabled=!g.active;
+    $("ginfo").innerHTML=g.on?`${esc(g.sym.replace(/USDT$/,""))} · ${g.active?'<span class="up">СІТКА ПРАЦЮЄ</span>':"прибирається"} · тейків ${g.takes} (≈${g.profit} USDT, без урахування стопів) · відкрито рівнів ${g.filled} · стоп ${g.stopLong} / ${g.stopShort}`:"сітка не стоїть";
     $("start").disabled=B.running;$("stop").disabled=!B.running;
     $("rows").innerHTML=B.rows.map(r=>{const p=r.pos[0];return `<tr><td>${esc(r.sym.replace(/USDT$/,""))}</td><td>${r.last}</td><td>${r.up||"—"}</td><td>${r.dn||"—"}</td><td>${r.pos.map(p=>`<span class="${p.side==="Buy"?"up":"dn"}">${p.side==="Buy"?"лонг":"шорт"} ${p.avg}</span><br><span class="mut">тейк ${p.tp} · стоп ${p.sl}</span>`).join("<br>")||"—"}</td><td class="${p&&p.upnl<0?"dn":"up"}">${p?r.pos.reduce((a,x)=>a+x.upnl,0).toFixed(3):""}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">Натисніть СТАРТ</td></tr>';
     $("log").innerHTML=B.log.slice(0,60).map(l=>`<div class="${l[2]==="err"?"dn":""}"><span class="mut">${new Date(l[0]).toLocaleTimeString()}</span> ${esc(l[1])}</div>`).join("");
@@ -47,7 +59,14 @@ async function act(what){
   const r=await (await fetch("/api/act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({what,cfg})})).json();
   if(r.error)alert(r.error);filled=false;refresh();
 }
-$("start").onclick=()=>act("start");$("stop").onclick=()=>act("stop");
+$("start").onclick=()=>act("start");
+async function gridAct(what){
+  if(what==="grid"&&!confirm("Розкинути сітку реальними ордерами на "+$("coin").value+"?"))return;
+  const grid={};for(const k of G)grid[k]=$("g_"+k).value.replace(",",".");
+  const r=await (await fetch("/api/act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({what,grid,cfg:{coin:$("coin").value}})})).json();
+  if(r.error)alert(r.error);gfilled=false;filled=false;refresh();
+}
+$("gon").onclick=()=>gridAct("grid");$("goff").onclick=()=>gridAct("gridoff");$("stop").onclick=()=>act("stop");
 refresh();setInterval(refresh,3000);
 
 $("scan").onclick=async()=>{

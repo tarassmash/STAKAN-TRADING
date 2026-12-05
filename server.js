@@ -108,6 +108,8 @@ async function act(b) {
   const what = String(b.what || "");
   if (what === "start") return await BOT.start(b.cfg);
   if (what === "stop") return await BOT.stop();
+  if (what === "grid") return await BOT.gridStart(b);
+  if (what === "gridoff") return await BOT.gridOff();
   if (what === "save") { BOT.setCfg(b.cfg); return "Збережено"; }
   return "невідома команда";
 }

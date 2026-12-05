@@ -1,0 +1,127 @@
+// Нейтральна сітка мікротейків на одній монеті (Hedge): лімітки BUY нижче ціни (лонг), SELL вище (шорт).
+// Виконався рівень — ставиться тейк на крок; тейк виконався — рівень виставляється знову.
+// За краєм сітки стоп: усе знімається й закривається, сітка вимикається. Ордери з міткою gr_.
+"use strict";
+const DEF = { levels: 5, step: 0.4, usdt: 5, stop: 1 };
+const LIMITS = { levels: [1, 15], step: [0.15, 5], usdt: [5, 50], stop: [0.3, 10] };
+const FEE = 0.02;   // % мейкера за сторону
+
+function create(h) {
+  const { priv, post, cancel, inst, rnd, prepare, idx, bx, lsGet, lsSet, log, errLog, short, now } = h;
+  let G = lsGet("gr.state", null), busy = false;
+  const CFG = Object.assign({}, DEF, lsGet("gr.cfg", {}));
+  const save = () => lsSet("gr.state", G);
+  const link = (k) => `gr_${k}${now().toString(36)}${Math.floor(Math.random() * 1e5)}`;
+  const quote = async (sym) => { const x = ((await bx("/v5/market/tickers", { query: { category: "linear", symbol: sym } })).list || [])[0]; return +x.lastPrice; };
+  const openOrders = async (sym) => (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sym, limit: 50 })).list || [];
+
+  function setCfg(o) {
+    for (const k of Object.keys(DEF)) {
+      const v = Number(String((o || {})[k] ?? "").replace(",", ".") || NaN);
+      if (Number.isFinite(v)) CFG[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], v));
+    }
+    CFG.levels = Math.round(CFG.levels); lsSet("gr.cfg", CFG);
+  }
+
+  async function start(sym, cfg) {
+    if (G) throw new Error("Сітка вже стоїть на " + short(G.sym) + ". Спочатку «Прибрати сітку» і дочекайтесь тейків");
+    setCfg(cfg);
+    const i = await inst(sym);
+    const pos = (await priv("GET", "/v5/position/list", { category: "linear", symbol: sym })).list || [];
+    if (pos.some(p => +p.size > 0)) throw new Error("На " + short(sym) + " є відкрита позиція — дочекайтесь закриття або закрийте її");
+    for (const o of await openOrders(sym)) if (/^br_/.test(o.orderLinkId || "")) await cancel(sym, o.orderId);
+    await prepare(sym);
+    if (!idx(sym, "Buy")) throw new Error("Не вдалося увімкнути режим Hedge для " + short(sym));
+    const mid = await quote(sym), levels = [];
+    for (let n = 1; n <= CFG.levels; n++) for (const side of ["Buy", "Sell"]) {
+      const d = side === "Buy" ? 1 : -1, price = rnd(mid * (1 - d * n * CFG.step / 100), i.tick, d < 0);
+      let qty = +rnd(CFG.usdt / +price, i.step);
+      if (qty < i.minQty) qty = i.minQty;
+      if (qty * +price < i.minNot) qty = +rnd(i.minNot * 1.02 / +price, i.step, true);
+      levels.push({ side, price, qty: String(qty), state: "wait", link: "" });
+    }
+    const edge = (CFG.levels * CFG.step + CFG.stop) / 100;
+    G = { sym, mid, levels, stopLong: rnd(mid * (1 - edge), i.tick), stopShort: rnd(mid * (1 + edge), i.tick, true), step: CFG.step, active: true, takes: 0, profit: 0, at: now() };
+    save();
+    log(`СІТКА ${short(sym)}: ${CFG.levels}+${CFG.levels} рівнів · крок/тейк ${CFG.step}% · ${CFG.usdt} USDT на рівень · стоп ${G.stopLong} / ${G.stopShort}`, "ok");
+  }
+
+  async function off() {
+    if (!G) return;
+    G.active = false; save();
+    for (const o of await openOrders(G.sym)) if (/^gr_e/.test(o.orderLinkId || "")) await cancel(G.sym, o.orderId);
+    log("СІТКА: заявки входу знімаю. Відкриті рівні закриються своїми тейками або стопом.", "ok");
+  }
+
+  async function halt(positions) {
+    const sym = G.sym;
+    for (const o of await openOrders(sym)) if (/^gr_/.test(o.orderLinkId || "")) await cancel(sym, o.orderId);
+    for (const p of positions) await post("/v5/order/create", { category: "linear", symbol: sym, side: p.side === "Buy" ? "Sell" : "Buy", orderType: "Market", qty: String(p.size), reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: link("s") });
+    log(`СІТКА ${short(sym)}: 🛑 ціна вийшла за стоп — усе знято й закрито, сітку вимкнено`, "err");
+    G = null; save();
+  }
+
+  async function status(linkId) {
+    const q = { category: "linear", symbol: G.sym, orderLinkId: linkId };
+    let o = ((await priv("GET", "/v5/order/realtime", q)).list || [])[0];
+    if (!o) o = ((await priv("GET", "/v5/order/history", q)).list || [])[0];
+    return o;
+  }
+
+  async function tick() {
+    if (busy || !G) return; busy = true;
+    try {
+      const sym = G.sym, i = await inst(sym), last = await quote(sym);
+      const open = new Set((await openOrders(sym)).filter(o => /^(New|PartiallyFilled)$/.test(o.orderStatus || "New")).map(o => o.orderLinkId));
+      const positions = ((await priv("GET", "/v5/position/list", { category: "linear", symbol: sym })).list || []).filter(p => +p.size > 0);
+      await prepare(sym);
+      if (last <= +G.stopLong || last >= +G.stopShort) return await halt(positions);
+      for (const p of positions) {   // аварійний стоп лежить на біржі
+        const sl = p.side === "Buy" ? G.stopLong : G.stopShort;
+        if (Math.abs((+p.stopLoss || 0) - +sl) >= +i.tick / 2) {
+          try { await post("/v5/position/trading-stop", { category: "linear", symbol: sym, positionIdx: +p.positionIdx || 0, stopLoss: sl, tpslMode: "Full", slOrderType: "Market", slTriggerBy: "LastPrice" }); }
+          catch (e) { if (e.code !== 34040) errLog("grsl", `СІТКА: не вдалося поставити стоп ${sl}: ${e.message}`); }
+        }
+      }
+      for (const L of G.levels) {
+        const buy = L.side === "Buy", d = buy ? 1 : -1;
+        if (L.link && open.has(L.link)) continue;
+        if (L.link) {   // ордера немає серед відкритих — з'ясовую, що з ним
+          const o = await status(L.link);
+          if (!o) { if (now() - L.sent < 20000) continue; }
+          else if (o.orderStatus === "New" || o.orderStatus === "PartiallyFilled") continue;
+          const done = o ? +o.cumExecQty || 0 : 0;
+          if (L.state === "entry" && done > 0) { L.state = "take"; L.held = String(done); }
+          else if (L.state === "take") {
+            const left = +L.held - done;
+            if (done > 0) G.profit += done * +L.price * (G.step - 2 * FEE) / 100;
+            if (left <= +i.step / 2) { L.state = "wait"; G.takes++; }
+            else if (!positions.some(p => p.side === L.side)) L.state = "wait";   // позицію закрито не тейком
+            else L.held = rnd(left, i.step);
+          } else L.state = "wait";
+          L.link = ""; save();
+        }
+        let body;
+        if (L.state === "take") {
+          const tp = rnd(+L.price * (1 + d * G.step / 100), i.tick, buy);
+          const passed = buy ? last >= +tp : last <= +tp;
+          body = { side: buy ? "Sell" : "Buy", qty: L.held, price: passed ? rnd(last + d * +i.tick, i.tick, buy) : tp, reduceOnly: true, orderLinkId: link("x") };
+        } else {
+          if (!G.active || (buy ? last <= +L.price : last >= +L.price)) continue;   // чекаю, поки ціна повернеться по свій бік рівня
+          body = { side: L.side, qty: L.qty, price: L.price, orderLinkId: link("e") };
+        }
+        try {
+          await post("/v5/order/create", Object.assign({ category: "linear", symbol: sym, orderType: "Limit", timeInForce: "PostOnly", positionIdx: idx(sym, L.side) }, body));
+          L.link = body.orderLinkId; L.sent = now(); if (L.state === "wait") L.state = "entry"; save();
+        } catch (e) { errLog("gr" + e.code, `СІТКА: ${e.message}`); }
+      }
+      if (!G.active && !G.levels.some(L => L.state === "take")) { log(`СІТКА ${short(sym)}: прибрана (тейків ${G.takes}, ≈${G.profit.toFixed(3)} USDT)`, "ok"); G = null; }
+      save();
+    } catch (e) { errLog("grid", "СІТКА: " + e.message); }
+    finally { busy = false; }
+  }
+
+  const view = () => ({ cfg: CFG, on: !!G, active: !!(G && G.active), sym: G ? G.sym : "", takes: G ? G.takes : 0, profit: G ? +G.profit.toFixed(4) : 0, filled: G ? G.levels.filter(L => L.state === "take").length : 0, stopLong: G && G.stopLong, stopShort: G && G.stopShort });
+  return { start, off, tick, view, sym: () => (G ? G.sym : "") };
+}
+module.exports = { create };

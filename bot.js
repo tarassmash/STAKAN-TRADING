@@ -186,6 +186,22 @@ function create(host) {
     delete OPEN[sym + "|" + side]; delete STOPPING[sym + "|" + side]; delete PEAK[sym + "|" + side]; lsSet("br.peak", PEAK); save();
   }
 
+  const GRID = require("./grid").create({ priv, post, cancel, inst, rnd, prepare, idx, bx, lsGet, lsSet, log, errLog, short, now });
+  async function gridStart(b) {
+    if (!keys()) throw new Error("Немає ключів Bybit");
+    setCfg({ coin: (b.cfg || {}).coin });
+    if (!CFG.coin) throw new Error("Впишіть монету в поле «Монета»");
+    const sym = CFG.coin;
+    if (OPEN[sym + "|Buy"] || OPEN[sym + "|Sell"]) throw new Error("Пробійний бот ще має позицію на " + short(sym));
+    running = false; lsSet("br.run", false);
+    for (let k = 0; busy && k < 50; k++) await sleep(200);
+    coins = coins.filter(c => c !== sym); save();
+    await GRID.start(sym, b.grid);
+    GRID.tick().catch(() => {});
+    return "Сітку розкинуто";
+  }
+  async function gridOff() { await GRID.off(); GRID.tick().catch(() => {}); return "Сітку прибираю"; }
+
   async function tick() {
     if (busy || !keys()) return; busy = true;
     try {
@@ -199,7 +215,7 @@ function create(host) {
         cleaned = true;
       }
       if (running && (!pickedAt || !coins.length)) await pick(positions, orders);
-      const syms = [...new Set([...coins, ...Object.keys(OPEN).map(k => k.split("|")[0])])];
+      const syms = [...new Set([...coins, ...Object.keys(OPEN).map(k => k.split("|")[0])])].filter(x => x !== GRID.sym());
       if (!syms.length) { VIEW.rows = []; return; }
       const tk = await bx("/v5/market/tickers", { query: { category: "linear" } });
       const last = {}, quote = {}; for (const x of tk.list || []) { last[x.symbol] = +x.lastPrice; quote[x.symbol] = { bid: +x.bid1Price, ask: +x.ask1Price }; }
@@ -244,6 +260,7 @@ function create(host) {
   }
   async function start(cfg) {
     if (!keys()) return "Немає BYBIT_API_KEY / BYBIT_API_SECRET";
+    if (GRID.sym()) throw new Error("Спочатку «Прибрати сітку» і дочекайтесь її тейків");
     if (cfg) setCfg(cfg);
     if (!CFG.coin) throw new Error("Впишіть монету в поле «Монета»");
     try { await inst(CFG.coin); } catch (e) { throw new Error("Немає такої монети на Bybit: " + CFG.coin); }
@@ -298,7 +315,7 @@ function create(host) {
     const orders = [...(o1.list || []), ...(o2.list || [])].filter((o, n, a) => a.findIndex(x => x.orderId === o.orderId) === n);
     const lines = [];
     for (const o of orders) {
-      if (o.reduceOnly && !RE_X.test(o.orderLinkId || "")) continue;   // стоп біржі беру з позиції
+      if (o.reduceOnly && !RE_X.test(o.orderLinkId || "") && !/^gr_x/.test(o.orderLinkId || "")) continue;   // стоп біржі беру з позиції
       const trig = +o.triggerPrice || 0, buy = o.side === "Buy";
       lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : (buy ? "BUY" : "SELL") + (trig ? (CFG.mode === "fade" ? " ВІДСКОК" : " STOP") : " LIMIT") });
     }
@@ -364,10 +381,10 @@ function create(host) {
     const eff = path ? Math.abs(c[c.length - 1] - c[0]) / path : 0;   // 1 = рівно в один бік
     return { move: +move.toFixed(2), back: +back.toFixed(2), eff: +eff.toFixed(2), score: +(Math.abs(move) * eff / (1 + back)).toFixed(3) };
   }
-  const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG });
+  const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG, grid: GRID.view() });
 
-  const timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
+  const timer = setInterval(() => { tick().catch(() => {}); if (keys()) GRID.tick().catch(() => {}); }, TICK_MS);
   if (timer.unref && process.env.BOT_UNREF) timer.unref();
-  return { start, stop, setCfg, view, tick, chart, backtest, scan };
+  return { start, stop, setCfg, view, tick, chart, backtest, scan, gridStart, gridOff, gridTick: () => GRID.tick() };
 }
 module.exports = { create };

@@ -132,8 +132,10 @@ function create(host) {
       catch (e) { if (e.code !== 34040) errLog("s" + sym + side, `${short(sym)}: НЕ вдалося поставити стоп ${sl}: ${e.message}`); }
     }
     for (const o of exits.slice(1)) await cancel(sym, o.orderId);
-    if (!exits[0]) await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Limit", qty: String(p.size), price: tp, timeInForce: "GTC", reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: TAG + "_x" + now() + Math.floor(Math.random() * 1e4) });
-    else if (Math.abs(+exits[0].price - +tp) >= +i.tick / 2 || +exits[0].qty !== +p.size) await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: exits[0].orderId, price: tp, qty: String(p.size) });
+    // тейк завжди лімітом мейкера (PostOnly); якщо ціна вже за тейком — ставлю на крок далі від ринку
+    const passed = up ? last >= +tp : last <= +tp, px = passed ? rnd(last + d * +i.tick, i.tick, up) : tp;
+    if (!exits[0]) await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Limit", qty: String(p.size), price: px, timeInForce: "PostOnly", reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: TAG + "_x" + now() + Math.floor(Math.random() * 1e4) });
+    else if (+exits[0].qty !== +p.size || (!passed && Math.abs(+exits[0].price - +tp) >= +i.tick / 2)) await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: exits[0].orderId, price: px, qty: String(p.size) });
     return { tp: +tp, sl: +sl };
   }
 

@@ -47,8 +47,8 @@ function create(host) {
   }
   const decs = (s) => (String(s).split(".")[1] || "").length;
   const rnd = (v, step, mode) => { const s = +step, f = mode === "up" ? Math.ceil : Math.floor; return (f(v / s + (mode === "up" ? -1e-9 : 1e-9)) * s).toFixed(decs(step)); };
-  function qtyFor(i, px) {
-    let q = +rnd(CFG.usdt * CFG.lev / px, i.step, "down");
+  function qtyFor(i, px, nt) {
+    let q = +rnd((nt || CFG.usdt * CFG.lev) / px, i.step, "down");
     if (q < i.minQty) q = i.minQty;
     if (q * px < i.minNot) q = +rnd(i.minNot * 1.02 / px, i.step, "up");
     return q;
@@ -87,8 +87,12 @@ function create(host) {
   let accAt = 0, EQ = 0, pickedAt = lsGet("an.pickedAt", 0);
   // скільки монет і який залог на ногу: TOTAL_PCT % балансу ділиться порівну на 2·N ніг (лонг+шорт на кожній монеті)
   const nCoins = () => EQ > 0 ? Math.max(1, Math.min(NMAX, Math.floor(EQ * TOTAL_PCT / 100 * CFG.lev / (2 * MIN_LEG_NOT)))) : 1;
-  const MAX_POS = +process.env.MAX_POS_USDT || 50, TRANCHES = +process.env.TRANCHES || 2;   // позиція набирається за TRANCHES входи, разом НОМІНАЛУ не більше MAX_POS USDT
-  const maxLeg = () => Math.min(+process.env.MAX_LEG_USDT || 100, MAX_POS / TRANCHES / (CFG.lev || 1));   // маржа однієї частини = номінал частини / плече   // стеля: на одну ногу не більше 100 USDT маржі
+  const MAX_POS = +process.env.MAX_POS_USDT || 25;   // НОМІНАЛ усієї позиції (вхід + добори) не більше MAX_POS USDT
+  const WTS = (process.env.TRANCHE_WEIGHTS || "0.24,0.32,0.44").split(",").map(Number).filter(x => x > 0), WSUM = WTS.reduce((a, x) => a + x, 0) || 1;
+  const SIZES = WTS.map(w => MAX_POS * w / WSUM), TRANCHES = SIZES.length, ADD2 = +process.env.ADD2_PCT || 3;   // вхід малий, перший добір більший, найдальший «крайній» добір — найбільший лот
+  const CUM = SIZES.map((_, k) => SIZES.slice(0, k + 1).reduce((a, x) => a + x, 0)), filledOf = (used) => CUM.filter(c => used >= c * 0.85).length;
+  const ENTRYPX = {};
+  const maxLeg = () => Math.min(+process.env.MAX_LEG_USDT || 100, SIZES[0] / (CFG.lev || 1));   // маржа першого входу
   const legUsdt = () => Math.max(1, Math.min(maxLeg(), +(EQ * TOTAL_PCT / 100 / (2 * nCoins())).toFixed(2)));
   async function refreshAcc() {
     if (now() - accAt < 30000) return; accAt = now();
@@ -149,7 +153,7 @@ function create(host) {
     const en = tg[0];
     if (!en) {
       await ensureLev(sym, c);
-      try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price, timeInForce: "GTC", qty: String(qtyFor(i, +trig)), triggerPrice: trig, triggerDirection: L ? 1 : 2, triggerBy: "LastPrice", positionIdx: idxFor(c, S), orderLinkId: "an_t" + now() + Math.floor(Math.random() * 1e4) }); }
+      try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price, timeInForce: "GTC", qty: String(qtyFor(i, +trig, SIZES[0])), triggerPrice: trig, triggerDirection: L ? 1 : 2, triggerBy: "LastPrice", positionIdx: idxFor(c, S), orderLinkId: "an_t" + now() + Math.floor(Math.random() * 1e4) }); }
       catch (e) { errLog(c, "t" + S, `${short(sym)}: тригер ${L ? "BUY" : "SELL"} @ ${trig}: ${e.message}`); }
     } else if (Math.abs(+en.triggerPrice - +trig) >= Math.max(+i.tick * 2, +trig * FOLLOW / 100) && now() - (+en.createdTime || 0) > 4000) {
       try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: en.orderId, triggerPrice: trig, price }); } catch (e) { /* спрацював */ }
@@ -195,17 +199,18 @@ function create(host) {
         for (const S of ["Buy", "Sell"]) {
           const L = S === "Buy", d = L ? 1 : -1, leg = legs[S], key = sym + "|" + S;
           if (leg) {
-            if (!prev || !prev[S]) { LEGSTEP[key] = step; lsSet("an.legstep", LEGSTEP); delete PEAK[key]; delete EXITING[key]; log(mine ? `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ПРОБІЙ ${leg.size} @ ${fmt(leg.avg)} · трейлінг-тейк (старт +${ARM}%, відкат ${TRAIL_R * 100}% від піку, мін. плюс +${MIN_PLUS}%)` : `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ${leg.size} @ ${fmt(leg.avg)} · тейк +${step}% @ ${fmt(leg.avg * (1 + d * step / 100))}`, "ok"); }
+            if (!prev || !prev[S]) { LEGSTEP[key] = step; lsSet("an.legstep", LEGSTEP); delete PEAK[key]; delete EXITING[key]; ENTRYPX[key] = leg.avg; log(mine ? `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ПРОБІЙ ${leg.size} @ ${fmt(leg.avg)} · трейлінг-тейк (старт +${ARM}%, відкат ${TRAIL_R * 100}% від піку, мін. плюс +${MIN_PLUS}%)` : `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ${leg.size} @ ${fmt(leg.avg)} · тейк +${step}% @ ${fmt(leg.avg * (1 + d * step / 100))}`, "ok"); }
             for (const o of entries[S]) if (!(mine && /^an_a/.test(o.orderLinkId || ""))) await cancel(sym, o.orderId);   // нога є — другу заявку входу знімаю (добір лишаю)
-            const st = LEGSTEP[key] || step, price = mine ? exitPx(key, leg, L, d, i, sym, bid[sym], ask[sym], leg.size * leg.avg >= CFG.usdt * (CFG.lev || 1) * (TRANCHES - 0.5)) : rnd(leg.avg * (1 + d * st / 100), i.tick, L ? "up" : "down"), ex = exits[S];
+            const st = LEGSTEP[key] || step, price = mine ? exitPx(key, leg, L, d, i, sym, bid[sym], ask[sym], filledOf(leg.size * leg.avg) >= 2) : rnd(leg.avg * (1 + d * st / 100), i.tick, L ? "up" : "down"), ex = exits[S];
             if (mine) {   // добір ПРОТИ руху: PostOnly-лімітка на ADD_PCT % гірше за вхід (знижує середню → вихід у плюс швидший); частин ≤ TRANCHES, номінал ≤ MAX_POS
-              const used = leg.size * leg.avg, tn = CFG.usdt * (CFG.lev || 1), canAdd = running && !paused && used + tn * 0.6 <= MAX_POS && used < tn * (TRANCHES - 0.5);   // used — номінал позиції
+              const used = leg.size * leg.avg, filled = Math.max(1, filledOf(used)), nxt = SIZES[filled] || 0, ref = ENTRYPX[key] || leg.avg;   // used — номінал позиції; filled — скільки частин набрано
+              const canAdd = running && !paused && filled >= 1 && filled < TRANCHES && used + nxt <= MAX_POS * 1.05, lvl = filled >= 2 ? ADD2 : ADD_PCT;   // 1-й добір на ADD_PCT %, «крайній» на ADD2_PCT % від входу
               const adds = entries[S].filter(o => /^an_a/.test(o.orderLinkId || "")), edge = L ? bid[sym] : ask[sym];
-              const at = rnd(L ? Math.min(leg.avg * (1 - ADD_PCT / 100), edge || 1e18) : Math.max(leg.avg * (1 + ADD_PCT / 100), edge || 0), i.tick, L ? "down" : "up");
+              const at = rnd(L ? Math.min(ref * (1 - lvl / 100), edge || 1e18) : Math.max(ref * (1 + lvl / 100), edge || 0), i.tick, L ? "down" : "up");
               for (const o of trigs[S]) await cancel(sym, o.orderId);
               for (let k = canAdd ? 1 : 0; k < adds.length; k++) await cancel(sym, adds[k].orderId);
               if (canAdd && !adds.length && edge > 0) {
-                try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price: at, timeInForce: "PostOnly", qty: String(qtyFor(i, +at)), positionIdx: idxFor(c, S), orderLinkId: "an_a" + now() + Math.floor(Math.random() * 1e4) }); log(`${short(sym)}: добір ${L ? "лонг" : "шорт"} @ ${at} (номінал ${used.toFixed(1)} з ${MAX_POS} USDT) — після добору вихід +${REC_PCT}% від середньої`, "info"); }
+                try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price: at, timeInForce: "PostOnly", qty: String(qtyFor(i, +at, nxt)), positionIdx: idxFor(c, S), orderLinkId: "an_a" + now() + Math.floor(Math.random() * 1e4) }); log(`${short(sym)}: ${filled >= 2 ? "КРАЙНІЙ добір" : "добір"} ${L ? "лонг" : "шорт"} @ ${at} лотом ${nxt.toFixed(1)} USDT (номінал зараз ${used.toFixed(1)} з ${MAX_POS}) — вихід +${REC_PCT}% від середньої`, "info"); }
                 catch (e) { errLog(c, "a" + S, `${short(sym)}: добір @ ${at}: ${e.message}`); }
               } else if (canAdd && adds.length && Math.abs(+adds[0].price - +at) >= +i.tick * 2 && +at !== +adds[0].price && !(L ? +at > +adds[0].price : +at < +adds[0].price)) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: adds[0].orderId, price: at }); } catch (e) { /* виконався */ } }
             }

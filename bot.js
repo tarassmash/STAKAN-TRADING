@@ -100,20 +100,42 @@ function create(host) {
     if (now() - accAt < 30000) return; accAt = now();
     try { const w = await priv("GET", "/v5/account/wallet-balance", { accountType: "UNIFIED" }); const a = (w.list || [])[0] || {}; EQ = +a.totalEquity || EQ; if (EQ > 0) CFG.usdt = legUsdt(); } catch (e) { /* лишаю старе */ }
   }
+  // скан «ось-ось пампить/дампить»: беру ліквідні монети, дивлюсь 5-хв свічки — обсяг останніх 2 свічок проти звичайного (прискорення) + стиснення діапазону перед цим (пружина). Без сплеску обсягу монету не торгую.
+  const SCAN_N = +process.env.SCAN_N || 80, MIN_SPIKE = +process.env.MIN_SPIKE || 1.8;
+  async function scanHot(list) {
+    const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0, out = [];
+    for (let k = 0; k < list.length; k += 10) {
+      await Promise.all(list.slice(k, k + 10).map(async (x) => {
+        try {
+          const r = await bx("/v5/market/kline", { query: { category: "linear", symbol: x.symbol, interval: "5", limit: 30 } });
+          const c = (r.list || []).map(a => ({ h: +a[2], l: +a[3], c: +a[4], t: +a[6] }));   // найновіша спочатку
+          if (c.length < 20 || !(c[0].c > 0)) return;
+          const rec = c.slice(0, 2), prev = c.slice(2, 26), rg = (a) => mean(a.map(q => (q.h - q.l) / q.c * 100));
+          const spike = mean(rec.map(q => q.t)) / (mean(prev.map(q => q.t)) || 1), tight = rg(c.slice(2, 8)) / (rg(prev) || 1), moved = Math.abs(c[0].c / c[2].c - 1) * 100;
+          out.push({ sym: x.symbol, spike, tight, moved, score: spike * (1 + Math.max(0, 1 - tight)) });
+        } catch (e) { /* пропускаю */ }
+      }));
+    }
+    return out;
+  }
   async function pickCoins(busy) {
     busy = busy || {};
     const t = await bx("/v5/market/tickers", { query: { category: "linear" } });
-    const mv = (x) => Math.max(Math.abs(+x.price24hPcnt || 0) * 100 / 4, +x.prevPrice1h > 0 ? Math.abs(+x.lastPrice / +x.prevPrice1h - 1) * 100 : 0);
-    const pool = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= MIN_TURN && +x.lastPrice > 0).sort((a, b) => mv(b) - mv(a));
-    if (!pool.length) return false;
+    const cand = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= MIN_TURN && +x.lastPrice > 0).sort((a, b) => +b.turnover24h - +a.turnover24h).slice(0, SCAN_N);
+    if (!cand.length) return false;
+    const hot = (await scanHot(cand)).filter(h => h.spike >= MIN_SPIKE).sort((a, b) => b.score - a.score);
     const N = nCoins(), old = SYMS(), keep = old.filter(sy => busy[sy]).slice(0, N);   // монети з відкритими ногами не міняю
-    const fill = pool.map(x => x.symbol).filter(sy => !keep.includes(sy)).slice(0, Math.max(0, N - keep.length));
+    const fill = hot.map(h => h.sym).filter(sy => !keep.includes(sy)).slice(0, Math.max(0, N - keep.length));
     const next = [...keep, ...fill];
     pickedAt = now(); lsSet("an.pickedAt", pickedAt);
     if (next.join() !== old.join()) {
       CFG.syms = next; CFG.sym = next[0] || ""; saveCfg(); for (const c of Object.values(C)) c.levSet = false;
-      for (const sy of old.filter(x => !next.includes(x))) { try { const od = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sy, limit: 50 })).list || []; for (const o of od) if (/^an_[ea]/.test(o.orderLinkId || "")) await cancel(sy, o.orderId); } catch (e) { /* ок */ } }
-      log(`⭐ Монети (${next.length}): ${next.map(short).join(", ")} · по ${legUsdt()} USDT на ногу (${TOTAL_PCT}% балансу ${EQ.toFixed(2)} порівну)`, "ok");
+      for (const sy of old.filter(x => !next.includes(x))) {   // монета випала зі списку — знімаю її входи і тригери (позиції і тейки лишаю)
+        try {
+          for (const flt of [null, "StopOrder"]) { const od = (await priv("GET", "/v5/order/realtime", Object.assign({ category: "linear", symbol: sy, limit: 50 }, flt ? { orderFilter: flt } : {}))).list || []; for (const o of od) if (/^an_[eat]/.test(o.orderLinkId || "") && !o.reduceOnly) await cancel(sy, o.orderId); }
+        } catch (e) { /* ок */ }
+      }
+      log(`🔥 Гарячі монети (${next.length}): ${next.map(sy => { const h = hot.find(q => q.sym === sy); return short(sy) + (h ? ` ×${h.spike.toFixed(1)}` : " (є позиція)"); }).join(", ") || "немає"} · сплеск обсягу ≥ ×${MIN_SPIKE} за 5-хв свічками`, "ok");
     }
     return true;
   }
@@ -167,7 +189,7 @@ function create(host) {
     if (busy || !hasKeys()) return; busy = true;
     try {
       await refreshAcc();
-      if (running && !SYMS().length) await pickCoins();
+      if (running && !SYMS().length && now() - pickedAt > 60000) await pickCoins(Object.fromEntries([...HELD].map(x => [x, true])));
       const syms = [...new Set([...SYMS(), ...HELD].filter(Boolean))];
       if (!syms.length) { VIEW.rows = []; return; }
       const tk = await bx("/v5/market/tickers", { query: { category: "linear" } });
@@ -249,7 +271,7 @@ function create(host) {
           pos: ["Buy", "Sell"].filter(S => legs[S]).map(S => ({ side: S, size: legs[S].size, avg: legs[S].avg, upnl: legs[S].upnl, exit: exits[S][0] ? +exits[S][0].price : legs[S].avg * (1 + (S === "Buy" ? 1 : -1) * (LEGSTEP[sym + "|" + S] || step) / 100), lock: null, beOn: false, trail: null })) });
         if (!mine && !legs.Buy && !legs.Sell && !od.some(o => /^an_/.test(o.orderLinkId || ""))) HELD.delete(sym);
       }
-      if (running && (SYMS().length !== nCoins() || now() - pickedAt > REPICK_MIN * 60000)) await pickCoins(busyNow);   // добираю монети до N / оновлюю вільні
+      if (running && (SYMS().length > nCoins() || now() - pickedAt > REPICK_MIN * 60000)) await pickCoins(busyNow);   // добираю монети до N / оновлюю вільні
       VIEW.rows = rows; VIEW.err = ""; saveHeld();
       await refreshPnl(false);
     } catch (e) { VIEW.err = e.message; if (!tick.last || now() - tick.last > 30000) { tick.last = now(); log("Цикл: " + e.message, "err"); } }
@@ -280,7 +302,7 @@ function create(host) {
   }
   async function start() {
     if (!hasKeys()) return "Немає BYBIT_API_KEY / BYBIT_API_SECRET у Railway → Variables";
-    try { await refreshAcc(); if (!SYMS().length || SYMS().length < nCoins()) await pickCoins({}); if (!SYMS().length) return "Не знайшов монети для торгівлі"; for (const sy of SYMS()) await inst(sy); } catch (e) { return e.message; }
+    try { await refreshAcc(); await pickCoins(Object.fromEntries([...HELD].map(x => [x, true]))); if (!SYMS().length) log("Поки немає монет зі сплеском обсягу — шукаю далі кожні " + REPICK_MIN + " хв", "info"); for (const sy of SYMS()) await inst(sy); } catch (e) { return e.message; }
     running = true; lsSet("an.run", true);
     if (!ST.since) { ST.since = now(); saveSt(); }
     for (const sy of SYMS()) HELD.add(sy); saveHeld();

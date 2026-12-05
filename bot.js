@@ -319,7 +319,10 @@ function create(host) {
       const trig = +o.triggerPrice || 0, buy = o.side === "Buy";
       lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : (buy ? "BUY" : "SELL") + (trig ? (CFG.mode === "fade" ? " ВІДСКОК" : " STOP") : " LIMIT") });
     }
+    const g = GRID.view(), onGrid = g.on && g.sym === sym;
+    if (onGrid) lines.push({ price: +g.stopLong, kind: "stop", title: "СТОП ЛОНГІВ" }, { price: +g.stopShort, kind: "stop", title: "СТОП ШОРТІВ" });
     for (const x of (p.list || []).filter(x => +x.size > 0)) {
+      if (onGrid) { lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size }); continue; }   /* стоп пробійного бота до сітки не стосується */
       lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size });
       if (+x.stopLoss) lines.push({ price: +x.stopLoss, kind: "stop", title: "АВАРІЙНИЙ" });
       lines.push({ price: +x.avgPrice * (1 - (x.side === "Buy" ? 1 : -1) * CFG.stop / 100), kind: "stop", title: "СТОП" });

@@ -20,7 +20,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <label>Стоп %<input id="stop_" inputmode="decimal"></label>
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
-<div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
+<div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1s">1с</button><button data-tf="5s">5с</button><button data-tf="15s">15с</button><button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Buy Stop ▲</th><th>Sell Stop ▼</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="box" id="log"></div>
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
@@ -66,8 +66,10 @@ async function drawChart(){
     const prec=(String(D.tick).split(".")[1]||"").length;
     series.applyOptions({priceFormat:{type:"price",precision:prec,minMove:+D.tick}});
     series.setData(D.candles.map(c=>({time:c[0]/1000+TZ,open:c[1],high:c[2],low:c[3],close:c[4]})));
-    const sec=+D.tf*60, first=D.candles.length?D.candles[0][0]/1000:0;
-    series.setMarkers(D.fills.filter(f=>f[0]/1000>=first).map(f=>({time:Math.floor(f[0]/1000/sec)*sec+TZ,position:f[1]==="Buy"?"belowBar":"aboveBar",shape:f[1]==="Buy"?"arrowUp":"arrowDown",color:f[1]==="Buy"?COL.buy:COL.sell})));
+    const isSec=D.tf.endsWith("s"), sec=isSec?parseInt(D.tf):+D.tf*60;
+    chart.applyOptions({timeScale:{secondsVisible:isSec}});
+    const first=D.candles.length?D.candles[0][0]/1000:0;
+    series.setMarkers(D.fills.filter(f=>f[0]/1000>=first).map(f=>({time:Math.floor(f[0]/1000/sec)*sec+TZ,position:f[1]==="Buy"?"belowBar":"aboveBar",shape:f[1]==="Buy"?"arrowUp":"arrowDown",color:f[1]==="Buy"?COL.buy:COL.sell,size:0.5})));
     const sig=JSON.stringify(D.lines);
     if(sig!==lineSig){
       priceLines.forEach(l=>series.removePriceLine(l));
@@ -78,5 +80,5 @@ async function drawChart(){
   }catch(e){$("cmsg").textContent="немає зв'язку"}finally{busyC=false}
 }
 document.querySelectorAll("[data-tf]").forEach(b=>b.onclick=()=>{tf=b.dataset.tf;document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("on",x===b));drawChart()});
-drawChart();setInterval(drawChart,3000);
+drawChart();let beat=0;setInterval(()=>{if(tf.endsWith("s")||++beat%3===0)drawChart()},1000);
 </script></body></html>

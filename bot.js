@@ -226,21 +226,41 @@ function create(host) {
     return "Зупинено";
   }
   // дані для графіка: свічки, живі заявки, позиція і виконання по вписаній монеті
+  let acct = null;                      // заявки/позиція/виконання, кеш 3 с
+  const TRADES = { sym: "", list: [], ids: new Set() };   // угоди ринку для секундних свічок
+  async function secondCandles(sym, sec) {
+    const r = (await bx("/v5/market/recent-trade", { query: { category: "linear", symbol: sym, limit: 1000 } })).list || [];
+    const fresh = r.map(t => ({ id: t.execId, t: +t.time, p: +t.price })).sort((a, b) => a.t - b.t);
+    const lastT = TRADES.list.length ? TRADES.list[TRADES.list.length - 1].t : 0;
+    if (TRADES.sym !== sym || (fresh.length && lastT && fresh[0].t > lastT)) { TRADES.sym = sym; TRADES.list = []; TRADES.ids = new Set(); }   // інша монета або розрив
+    for (const t of fresh) if (!TRADES.ids.has(t.id)) { TRADES.ids.add(t.id); TRADES.list.push(t); }
+    TRADES.list.sort((a, b) => a.t - b.t);
+    if (TRADES.list.length > 20000) for (const t of TRADES.list.splice(0, TRADES.list.length - 20000)) TRADES.ids.delete(t.id);
+    const out = [];
+    for (const t of TRADES.list) {
+      const at = Math.floor(t.t / (sec * 1000)) * sec * 1000, c = out[out.length - 1];
+      if (c && c[0] === at) { c[2] = Math.max(c[2], t.p); c[3] = Math.min(c[3], t.p); c[4] = t.p; }
+      else out.push([at, c ? c[4] : t.p, Math.max(t.p, c ? c[4] : t.p), Math.min(t.p, c ? c[4] : t.p), t.p]);
+    }
+    return out.slice(-600);
+  }
   let chartCache = null;
   async function chart(tf) {
-    const sym = CFG.coin, interval = ["1", "5", "15", "60"].includes(String(tf)) ? String(tf) : "1";
+    const sym = CFG.coin, secs = { "1s": 1, "5s": 5, "15s": 15 }[String(tf)];
+    const interval = secs ? String(tf) : ["1", "5", "15", "60"].includes(String(tf)) ? String(tf) : "1";
     if (!sym) return { sym: "" };
     const key = sym + interval;
-    if (chartCache && chartCache.key === key && now() - chartCache.at < 2000) return chartCache.data;
+    if (chartCache && chartCache.key === key && now() - chartCache.at < (secs ? 700 : 2000)) return chartCache.data;
     const q = { category: "linear", symbol: sym };
-    const [k, o1, o2, p, e, i] = await Promise.all([
-      bx("/v5/market/kline", { query: { ...q, interval, limit: 300 } }),
+    if (!acct || acct.sym !== sym || now() - acct.at >= 3000) acct = { sym, at: now(), data: await Promise.all([
       keys() ? priv("GET", "/v5/order/realtime", q) : {},
       keys() ? priv("GET", "/v5/order/realtime", { ...q, orderFilter: "StopOrder" }) : {},
       keys() ? priv("GET", "/v5/position/list", q) : {},
       keys() ? priv("GET", "/v5/execution/list", { ...q, limit: 100 }) : {},
-      inst(sym),
-    ]);
+    ]) };
+    const [o1, o2, p, e] = acct.data, i = await inst(sym);
+    const candles = secs ? await secondCandles(sym, secs)
+      : ((await bx("/v5/market/kline", { query: { ...q, interval, limit: 300 } })).list || []).map(c => [+c[0], +c[1], +c[2], +c[3], +c[4]]).reverse();
     const orders = [...(o1.list || []), ...(o2.list || [])].filter((o, n, a) => a.findIndex(x => x.orderId === o.orderId) === n);
     const lines = [];
     for (const o of orders) {
@@ -254,7 +274,7 @@ function create(host) {
     }
     const data = {
       sym, tf: interval, tick: i.tick,
-      candles: (k.list || []).map(c => [+c[0], +c[1], +c[2], +c[3], +c[4]]).reverse(),
+      candles,
       lines: lines.filter(l => l.price > 0),
       fills: (e.list || []).filter(x => (x.execType || "Trade") === "Trade").map(x => [+x.execTime, x.side, +x.execPrice]).reverse(),
     };

@@ -6,6 +6,7 @@
 
 const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1 };
 const LIMITS = { usdt: [5, 100], look: [1, 200], take: [0.3, 20], stop: [0.3, 10] };
+const HARD_GAP = 0.5;        // аварійний ринковий стоп на стільки % далі за лімітний
 const SLIP = 0.2;            // лімітна ціна входу не далі 0.2 % за тригером
 
 function create(host) {
@@ -103,7 +104,7 @@ function create(host) {
     const trig = rnd(up ? lv.hh + +i.tick : lv.ll - +i.tick, i.tick, up);
     if (up ? +trig <= last : +trig >= last) return cur ? cur.triggerPrice : null;
     const price = rnd(+trig * (1 + d * SLIP / 100), i.tick, up);
-    const sl = rnd(+trig * (1 - d * CFG.stop / 100), i.tick, up);
+    const sl = rnd(+trig * (1 - d * (CFG.stop + HARD_GAP) / 100), i.tick, up);
     if (!cur) {
       await prepare(sym);
       await post("/v5/order/create", { category: "linear", symbol: sym, side, orderType: "Limit", qty: qtyFor(i, +trig), price, timeInForce: "GTC", triggerPrice: trig, triggerDirection: up ? 1 : 2, triggerBy: "LastPrice", positionIdx: idx(sym, side), stopLoss: sl, slTriggerBy: "LastPrice", orderLinkId: TAG + "_e" + now() + Math.floor(Math.random() * 1e4) });
@@ -113,29 +114,35 @@ function create(host) {
     return cur.triggerPrice;
   }
 
-  // супровід позиції: стоп на біржі + тейк лімітом
-  async function manage(sym, p, last, mineOrders) {
-    const side = p.side, up = side === "Buy", d = up ? 1 : -1, i = await inst(sym), avg = +p.avgPrice;
+  // супровід позиції: тейк і стоп — лімітки мейкера; на біржі лише аварійний ринковий стоп на HARD_GAP % далі
+  const STOPPING = {};
+  async function manage(sym, p, last, mineOrders, q) {
+    const side = p.side, up = side === "Buy", d = up ? 1 : -1, i = await inst(sym), avg = +p.avgPrice, key = sym + "|" + side;
     const sl = rnd(avg * (1 - d * CFG.stop / 100), i.tick, up), tp = rnd(avg * (1 + d * CFG.take / 100), i.tick, up);
+    const hard = rnd(avg * (1 - d * (CFG.stop + HARD_GAP) / 100), i.tick, up);
     const exitSide = up ? "Sell" : "Buy";
     const exits = mineOrders.filter(o => o.reduceOnly && o.side === exitSide && RE_X.test(o.orderLinkId || ""));
     const has = +p.stopLoss || 0;
-    if (up ? last <= (has || +sl) : last >= (has || +sl)) {   // ціна вже за стопом
-      if (!has || now() - (ERRAT["m" + sym + side] || 0) > 10000) {
-        ERRAT["m" + sym + side] = now();
-        if (!has) { await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Market", qty: String(p.size), reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: TAG + "_s" + now() }); log(`${short(sym)}: 🛑 ціна за стопом — закриваю ринком`, "err"); }
-      }
-      return { tp: +tp, sl: has || +sl };
+    if (up ? last <= (has || +hard) : last >= (has || +hard)) {   // ціна вже за аварійним стопом
+      if (!has) { await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Market", qty: String(p.size), reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: TAG + "_s" + now() }); log(`${short(sym)}: 🛑 ціна за аварійним стопом — закриваю ринком`, "err"); }
+      return { tp: +tp, sl: +sl };
     }
-    if (Math.abs(has - +sl) >= +i.tick / 2) {
-      try { await post("/v5/position/trading-stop", { category: "linear", symbol: sym, positionIdx: +p.positionIdx || 0, stopLoss: sl, tpslMode: "Full", slOrderType: "Market", slTriggerBy: "LastPrice" }); }
-      catch (e) { if (e.code !== 34040) errLog("s" + sym + side, `${short(sym)}: НЕ вдалося поставити стоп ${sl}: ${e.message}`); }
+    if (Math.abs(has - +hard) >= +i.tick / 2) {
+      try { await post("/v5/position/trading-stop", { category: "linear", symbol: sym, positionIdx: +p.positionIdx || 0, stopLoss: hard, tpslMode: "Full", slOrderType: "Market", slTriggerBy: "LastPrice" }); }
+      catch (e) { if (e.code !== 34040) errLog("s" + key, `${short(sym)}: НЕ вдалося поставити аварійний стоп ${hard}: ${e.message}`); }
     }
     for (const o of exits.slice(1)) await cancel(sym, o.orderId);
-    // тейк завжди лімітом мейкера (PostOnly); якщо ціна вже за тейком — ставлю на крок далі від ринку
-    const passed = up ? last >= +tp : last <= +tp, px = passed ? rnd(last + d * +i.tick, i.tick, up) : tp;
+    if (!STOPPING[key] && (up ? last <= +sl : last >= +sl)) { STOPPING[key] = true; log(`${short(sym)}: 🛑 стоп ${sl} — виходжу лімітом по найкращій ціні`, "err"); }
+    let px;
+    if (STOPPING[key]) {          // лімітка стоїть першою в стакані і переставляється за ціною
+      px = rnd((up ? q.ask : q.bid) || last + d * +i.tick, i.tick, up);
+    } else {                      // тейк; якщо ціна вже за ним — на крок далі від ринку
+      const passed = up ? last >= +tp : last <= +tp;
+      px = passed ? rnd(last + d * +i.tick, i.tick, up) : tp;
+      if (passed && exits[0] && +exits[0].qty === +p.size) return { tp: +tp, sl: +sl };
+    }
     if (!exits[0]) await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Limit", qty: String(p.size), price: px, timeInForce: "PostOnly", reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: TAG + "_x" + now() + Math.floor(Math.random() * 1e4) });
-    else if (+exits[0].qty !== +p.size || (!passed && Math.abs(+exits[0].price - +tp) >= +i.tick / 2)) await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: exits[0].orderId, price: px, qty: String(p.size) });
+    else if (+exits[0].qty !== +p.size || Math.abs(+exits[0].price - +px) >= +i.tick / 2) await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: exits[0].orderId, price: px, qty: String(p.size) });
     return { tp: +tp, sl: +sl };
   }
 
@@ -150,7 +157,7 @@ function create(host) {
     } catch (e) { /* без суми */ }
     if (pnl != null) { ST.realized = +(ST.realized + pnl).toFixed(4); if (pnl >= 0) ST.wins++; else ST.losses++; }
     log(`${short(sym)}: ${side === "Buy" ? "лонг" : "шорт"} закрито ${pnl == null ? "(суму дивись у Bybit)" : (pnl >= 0 ? "+" : "") + pnl.toFixed(4) + " USDT"}`, pnl != null && pnl < 0 ? "err" : "ok");
-    delete OPEN[sym + "|" + side]; save();
+    delete OPEN[sym + "|" + side]; delete STOPPING[sym + "|" + side]; save();
   }
 
   async function tick() {
@@ -169,7 +176,7 @@ function create(host) {
       const syms = [...new Set([...coins, ...Object.keys(OPEN).map(k => k.split("|")[0])])];
       if (!syms.length) { VIEW.rows = []; return; }
       const tk = await bx("/v5/market/tickers", { query: { category: "linear" } });
-      const last = {}; for (const x of tk.list || []) last[x.symbol] = +x.lastPrice;
+      const last = {}, quote = {}; for (const x of tk.list || []) { last[x.symbol] = +x.lastPrice; quote[x.symbol] = { bid: +x.bid1Price, ask: +x.ask1Price }; }
       const rows = [];
       for (const sym of syms) {
         try {
@@ -186,7 +193,7 @@ function create(host) {
             const key = sym + "|" + p.side;
             if (!OPEN[key]) { OPEN[key] = { at: now() }; save(); log(`${short(sym)}: ${p.side === "Buy" ? "🟢 лонг" : "🔴 шорт"} ${p.size} @ ${+p.avgPrice} · тейк +${CFG.take}% · стоп −${CFG.stop}%`, "ok"); }
             MODE[sym] = +p.positionIdx > 0;
-            const m = await manage(sym, p, px, mine);
+            const m = await manage(sym, p, px, mine, quote[sym] || {});
             row.pos.push({ side: p.side, size: +p.size, avg: +p.avgPrice, upnl: +p.unrealisedPnl || 0, tp: m.tp, sl: m.sl });
           }
           for (const o of mine) if (o.reduceOnly && RE_X.test(o.orderLinkId) && !pos.some(p => p.side !== o.side)) await cancel(sym, o.orderId);
@@ -270,7 +277,8 @@ function create(host) {
     }
     for (const x of (p.list || []).filter(x => +x.size > 0)) {
       lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size });
-      if (+x.stopLoss) lines.push({ price: +x.stopLoss, kind: "stop", title: "СТОП" });
+      if (+x.stopLoss) lines.push({ price: +x.stopLoss, kind: "stop", title: "АВАРІЙНИЙ" });
+      lines.push({ price: +x.avgPrice * (1 - (x.side === "Buy" ? 1 : -1) * CFG.stop / 100), kind: "stop", title: "СТОП" });
     }
     const data = {
       sym, tf: interval, tick: i.tick,

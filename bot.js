@@ -9,7 +9,7 @@
 "use strict";
 
 // ГОТОВІ ПАРАМЕТРИ (змінюються тільки змінними на Railway): крок і тейк 1 %, плече 3, залог на ногу = 10 % балансу, монета — найрухливіша зі списку.
-const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 5, ANCHOR = +process.env.ANCHOR_PCT || 1, FOLLOW = +process.env.ANCHOR_FOLLOW_PCT || 0.15, ESLIP = +process.env.ENTRY_SLIP_PCT || 0.1, TAKE_FAR = +process.env.TAKE_FAR_PCT || 3, ADD_PCT = +process.env.ADD_PCT || 1, MIN_TAKE = +process.env.MIN_TAKE_PCT || 0.5, REC_PCT = Math.max(MIN_TAKE, +process.env.RECOVER_TAKE_PCT || 0.5), ARM = Math.max(MIN_TAKE, +process.env.BE_ARM_PCT || 0.5), TRAIL_R = +process.env.TRAIL_RATIO || 0.25, MIN_PLUS = Math.max(MIN_TAKE, +process.env.MIN_PLUS_PCT || 0.5), MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
+const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 5, ANCHOR = +process.env.ANCHOR_PCT || 1, FOLLOW = +process.env.ANCHOR_FOLLOW_PCT || 0.15, ESLIP = +process.env.ENTRY_SLIP_PCT || 0.1, TAKE_FAR = +process.env.TAKE_FAR_PCT || 3, ADD_PCT = +process.env.ADD_PCT || 1, MIN_TAKE = +process.env.MIN_TAKE_PCT || 0.5, MIN_ER = process.env.MIN_ER != null && process.env.MIN_ER !== "" ? +process.env.MIN_ER : 0.3, MIN_TREND_VOL = +process.env.MIN_TREND_VOL || 1, CONFIRM_SEC = process.env.CONFIRM_SEC != null && process.env.CONFIRM_SEC !== "" ? +process.env.CONFIRM_SEC : 120, MAX_CHASE = +process.env.MAX_CHASE_PCT || 1.5, REC_PCT = Math.max(MIN_TAKE, +process.env.RECOVER_TAKE_PCT || 0.5), ARM = Math.max(MIN_TAKE, +process.env.BE_ARM_PCT || 0.5), TRAIL_R = +process.env.TRAIL_RATIO || 0.25, MIN_PLUS = Math.max(MIN_TAKE, +process.env.MIN_PLUS_PCT || 0.5), MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
 const STEP = +process.env.STEP_PCT || 0.5, LEV = +process.env.LEVERAGE || 3, USDT_PCT = +process.env.USDT_PCT || 10, MIN_TURN = (+process.env.MIN_TURN_M || 15) * 1e6, REPICK_MIN = +process.env.REPICK_MIN || 15;
 const DEF = { sym: "", step: STEP, usdt: 5, lev: LEV };
 const SLIP = 0.2;   // лімітна ціна входу не далі 0.2 % за тригером
@@ -118,7 +118,9 @@ function create(host) {
           if (c.length < 20 || !(c[0].c > 0)) return;
           const rec = c.slice(0, 2), prev = c.slice(2, 26), rg = (a) => mean(a.map(q => (q.h - q.l) / q.c * 100));
           const spike = mean(rec.map(q => q.t)) / (mean(prev.map(q => q.t)) || 1), tight = rg(c.slice(2, 8)) / (rg(prev) || 1), moved = Math.abs(c[0].c / c[2].c - 1) * 100;
-          out.push({ sym: x.symbol, spike, tight, moved, score: spike * (1 + Math.max(0, 1 - tight)) });
+          let path = 0; for (let k = 0; k < 11; k++) path += Math.abs(c[k].c - c[k + 1].c);
+          const er = path > 0 ? Math.abs(c[0].c - c[11].c) / path : 0;   // ефективність руху за ~1 год (12×5хв): 1 = пряма в один бік, ~0 = пила
+          out.push({ sym: x.symbol, spike, tight, moved, er, score: spike * (1 + Math.max(0, 1 - tight)) * (0.5 + er) });
         } catch (e) { /* пропускаю */ }
       }));
     }
@@ -129,10 +131,11 @@ function create(host) {
     const t = await bx("/v5/market/tickers", { query: { category: "linear" } });
     const cand = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= MIN_TURN && +x.lastPrice > 0 && !EXCL.has(baseOf(x.symbol)) && (+x.highPrice24h / (+x.lowPrice24h || 1) - 1) * 100 >= MIN_RANGE24).sort((a, b) => +b.turnover24h - +a.turnover24h).slice(0, SCAN_N);   // тільки ті, що за добу ходять ≥ MIN_RANGE24 %
     if (!cand.length) return false;
-    const hot = (await scanHot(cand)).filter(h => h.spike >= MIN_SPIKE).sort((a, b) => b.score - a.score);
+    const all = await scanHot(cand), TR = new Map(all.map(h => [h.sym, h])), trendOk = (h) => !!h && h.er >= MIN_ER && h.spike >= MIN_TREND_VOL;   // тільки монети з трендом: рух в один бік (не пила) і об'єм не затухає
+    const hot = all.filter(h => h.spike >= MIN_SPIKE && h.er >= MIN_ER).sort((a, b) => b.score - a.score);
     const N = nCoins(), old = SYMS(), keep = old.filter(sy => busy[sy]).slice(0, N);   // монети з відкритими ногами не міняю
     const rng = (x) => (+x.highPrice24h / (+x.lowPrice24h || 1) - 1) * 100;
-    const warm = cand.slice().sort((a, b) => rng(b) - rng(a)).map(x => x.symbol);   // решта слотів — найрухливіші за добу (тригери маржу не займають, поки не спрацюють)
+    const warm = cand.slice().sort((a, b) => rng(b) - rng(a)).map(x => x.symbol).filter(sy => trendOk(TR.get(sy)));   // решта слотів — найрухливіші за добу (тригери маржу не займають, поки не спрацюють)
     const fill = [...hot.map(h => h.sym), ...warm].filter((sy, k, arr) => arr.indexOf(sy) === k && !keep.includes(sy)).slice(0, Math.max(0, N - keep.length));
     const next = [...keep, ...fill];
     pickedAt = now(); lsSet("an.pickedAt", pickedAt);
@@ -191,11 +194,32 @@ function create(host) {
   }
   const c_last = (sym) => (C[sym] && C[sym].last) || 0;
   // пробійний тригер входу: умовна лімітка за ANCHOR % від ціни (BUY вище, SELL нижче), слідує за ціною; поки є нога — тригерів нема
-  async function trigLeg(sym, c, i, S, L, d, anyLeg, trigs, entries) {
-    for (const o of entries[S]) await cancel(sym, o.orderId);
+  const BRK = {};   // підтвердження пробою: { lvl — рівень, since — відколи ціна за рівнем }
+  async function trigLeg(sym, c, i, S, L, d, anyLeg, trigs, entries, bidPx, askPx) {
+    if (CONFIRM_SEC <= 0) for (const o of entries[S]) await cancel(sym, o.orderId);
     const tg = trigs[S];
-    if (!running || paused || anyLeg || (MODE === "buy" && !L) || (MODE === "sell" && L) || !btcOk(L)) { for (const o of tg) await cancel(sym, o.orderId); return; }   // режим «тільки BUY/SELL» — тригери протилежної сторони не ставлю
+    if (!running || paused || anyLeg || (MODE === "buy" && !L) || (MODE === "sell" && L) || !btcOk(L)) { for (const o of tg) await cancel(sym, o.orderId); if (CONFIRM_SEC > 0) { for (const o of entries[S]) await cancel(sym, o.orderId); if (BRK[sym + "|" + S]) BRK[sym + "|" + S].since = 0; } return; }   // режим «тільки BUY/SELL» — тригери протилежної сторони не ставлю
     const last = c.last; if (!(last > 0)) return;
+    if (CONFIRM_SEC > 0) {   // вхід ТІЛЬКИ після підтвердження: ціна має тримається за рівнем CONFIRM_SEC секунд (кожен тік перевіряю), тоді maker-вхід PostOnly біля краю стакана; рівень слідує за ціною, поки пробою нема
+      for (const o of tg) await cancel(sym, o.orderId);
+      const key = sym + "|" + S, B = BRK[key] || (BRK[key] = {});
+      const beyond = B.lvl && (L ? last >= B.lvl : last <= B.lvl);
+      if (!beyond || d * (last / B.lvl - 1) * 100 > MAX_CHASE) {   // ціна не за рівнем (або втекла надто далеко) — підтвердження скидаю, рівень перераховую від поточної ціни
+        B.since = 0; B.lvl = rnd(last * (1 + d * ANCHOR / 100), i.tick, L ? "up" : "down");
+        for (const o of entries[S]) await cancel(sym, o.orderId); return;
+      }
+      if (!B.since) B.since = now();
+      if (now() - B.since < CONFIRM_SEC * 1000) { for (const o of entries[S]) await cancel(sym, o.orderId); return; }
+      const edge = L ? bidPx : askPx; if (!(edge > 0)) return;
+      const px = rnd(L ? edge * (1 - 0.0005) : edge * (1 + 0.0005), i.tick, L ? "down" : "up");
+      const cur = entries[S][0];
+      if (cur && Math.abs(+cur.price - +px) < +i.tick * 3) return;   // заявка вже стоїть біля краю — лишаю (щоб не втрачати чергу)
+      for (const o of entries[S]) await cancel(sym, o.orderId);
+      await ensureLev(sym, c);
+      try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price: px, timeInForce: "PostOnly", qty: String(qtyFor(i, +px, sizesFor(i)[0])), positionIdx: idxFor(c, S), orderLinkId: "an_e" + now() + Math.floor(Math.random() * 1e4) }); }
+      catch (e) { errLog(c, "e" + S, `${short(sym)}: вхід ${L ? "BUY" : "SELL"} @ ${px}: ${e.message}`); }
+      return;
+    }
     const trig = rnd(last * (1 + d * ANCHOR / 100), i.tick, L ? "up" : "down"), price = rnd(+trig * (1 + d * ESLIP / 100), i.tick, L ? "down" : "up");
     for (let k = 1; k < tg.length; k++) await cancel(sym, tg[k].orderId);
     const en = tg[0];
@@ -289,10 +313,10 @@ function create(host) {
           } else {
             if (prev && prev[S] && mine) { log(`${short(sym)}: ✅ ${L ? "лонг" : "шорт"} закрито в плюс — ставлю пробійні тригери знову`, "ok"); refreshPnl(true); }
             for (const o of exits[S]) await cancel(sym, o.orderId);   // позиції нема — залишок reduce-only зайвий
-            if (mine) await trigLeg(sym, c, i, S, L, d, !!(legs.Buy || legs.Sell), trigs, entries);
+            if (mine) await trigLeg(sym, c, i, S, L, d, !!(legs.Buy || legs.Sell), trigs, entries, bid[sym], ask[sym]);
           }
         }
-        rows.push({ sym, last: c.last, up: trigs.Buy[0] ? +trigs.Buy[0].triggerPrice : (entries.Buy[0] ? +entries.Buy[0].price : null), dn: trigs.Sell[0] ? +trigs.Sell[0].triggerPrice : (entries.Sell[0] ? +entries.Sell[0].price : null), hi: 0, lo: 0, step,
+        rows.push({ sym, last: c.last, up: trigs.Buy[0] ? +trigs.Buy[0].triggerPrice : (entries.Buy[0] ? +entries.Buy[0].price : ((BRK[sym + "|Buy"] || {}).lvl || null)), dn: trigs.Sell[0] ? +trigs.Sell[0].triggerPrice : (entries.Sell[0] ? +entries.Sell[0].price : ((BRK[sym + "|Sell"] || {}).lvl || null)), hi: 0, lo: 0, step,
           pos: ["Buy", "Sell"].filter(S => legs[S]).map(S => ({ side: S, size: legs[S].size, avg: legs[S].avg, upnl: legs[S].upnl, exit: exits[S][0] ? +exits[S][0].price : legs[S].avg * (1 + (S === "Buy" ? 1 : -1) * (LEGSTEP[sym + "|" + S] || step) / 100), lock: null, beOn: false, trail: null })) });
         if (!mine && !legs.Buy && !legs.Sell && !od.some(o => /^an_/.test(o.orderLinkId || ""))) HELD.delete(sym);
       }

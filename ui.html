@@ -14,7 +14,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div class="box">
 <label>Монет<input id="coins" inputmode="numeric"></label>
 <label>USDT на позицію<input id="usdt" inputmode="decimal"></label>
-<label>Вхід ±%<input id="entry" inputmode="decimal"></label>
+<label>Пробій за, хв<input id="look" inputmode="numeric"></label>
 <label>Тейк %<input id="take" inputmode="decimal"></label>
 <label>Стоп %<input id="stop_" inputmode="decimal"></label>
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
@@ -22,7 +22,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>BUY ▲</th><th>SELL ▼</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="box" id="log"></div>
 <script>
-const $=id=>document.getElementById(id), F={coins:"coins",usdt:"usdt",entry:"entry",take:"take",stop:"stop_"};
+const $=id=>document.getElementById(id), F={coins:"coins",usdt:"usdt",look:"look",take:"take",stop:"stop_"};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 let filled=false;
 async function refresh(){

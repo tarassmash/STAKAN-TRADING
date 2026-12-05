@@ -4,12 +4,10 @@
 // Жодних доборів, фільтрів, хеджів і розвантажень.
 "use strict";
 
-const DEF = { coins: 10, usdt: 10, look: 30, take: 1.5, stop: 1 };
-const LIMITS = { coins: [1, 50], usdt: [5, 100], look: [5, 200], take: [0.3, 20], stop: [0.3, 10] };
+const DEF = { usdt: 10, look: 30, take: 1.5, stop: 1 };
+const LIMITS = { usdt: [5, 100], look: [5, 200], take: [0.3, 20], stop: [0.3, 10] };
 const SLIP = 0.2;            // лімітна ціна входу не далі 0.2 % за тригером
-const REPICK_MS = 15 * 60000;
 const COOL_MS = 30 * 60000;    // після мінусової угоди монета відпочиває
-const EXCL = new Set("BTC,ETH,BNB,XRP,SOL,ADA,DOGE,TRX,LTC,BCH,LINK,DOT,AVAX,XLM,XAU,XAG,NVDA,MSTR,TSLA,AAPL,COIN,MSFT,GOOGL,AMZN,META,SPX,NDX,SOXL,SOXS,USDC".split(","));
 
 function create(host) {
   const { bx, lsGet, lsSet, keys } = host;
@@ -18,12 +16,13 @@ function create(host) {
   const RE_MINE = new RegExp(`^${TAG}_`), RE_E = new RegExp(`^${TAG}_e`), RE_X = new RegExp(`^${TAG}_x`);
   const isTwin = (o) => /^(br|gg)_/.test(o.orderLinkId || "") && !RE_MINE.test(o.orderLinkId);
   const now = () => Date.now(), sleep = (ms) => new Promise(r => setTimeout(r, ms));
-  const LEV = +process.env.LEVERAGE || 5, MIN_TURN = (+process.env.MIN_TURN_M || 15) * 1e6, TICK_MS = +process.env.TICK_MS || 3000;
+  const LEV = +process.env.LEVERAGE || 5, TICK_MS = +process.env.TICK_MS || 3000;
   const CFG = Object.assign({}, DEF, lsGet("br.cfg", {}));
   let running = !!lsGet("br.run", false), coins = lsGet("br.coins", []), pickedAt = 0, busy = false, cleaned = false;
   if (!lsGet("br.fade", false)) {   // разово при переході на відскок: чекаю нового СТАРТ
     running = false; lsSet("br.run", false); CFG.take = 1.5; CFG.stop = 1; lsSet("br.cfg", CFG); lsSet("br.fade", true);
   }
+  if (!CFG.coin) { running = false; lsSet("br.run", false); }   // без вписаної монети не торгую
   const OPEN = lsGet("br.open", {});   // "SYM|Buy" -> { at }
   const ST = Object.assign({ realized: 0, wins: 0, losses: 0 }, lsGet("br.st2", {}));
   ST.seen = ST.seen || [];
@@ -83,20 +82,14 @@ function create(host) {
   }
   const idx = (sym, side) => (MODE[sym] ? (side === "Buy" ? 1 : 2) : 0);
 
-  // монети: найрухливіші за добу серед ліквідних; чужі позиції й ордери не чіпаю
+  // тільки одна монета — та, що вписана в полі
   async function pick(positions, orders) {
-    const t = await bx("/v5/market/tickers", { query: { category: "linear" } });
-    const held = new Set(positions.filter(p => +p.size > 0).map(p => p.symbol));
-    const mine = new Set([...Object.keys(OPEN).map(k => k.split("|")[0]), ...coins.filter(c => held.has(c))]);
-    const foreign = new Set([...positions.filter(p => +p.size > 0).map(p => p.symbol), ...orders.filter(o => !RE_MINE.test(o.orderLinkId || "")).map(o => o.symbol)].filter(s => !mine.has(s) && !coins.includes(s)));
-    for (const o of orders) if (isTwin(o) && !mine.has(o.symbol)) foreign.add(o.symbol);
-    const rng = (x) => +x.highPrice24h / (+x.lowPrice24h || 1) - 1;
-    const best = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= MIN_TURN && !foreign.has(x.symbol) && !EXCL.has(x.symbol.replace(/USDT$/, "")))
-      .sort((a, b) => rng(b) - rng(a)).map(x => x.symbol);
-    const next = [...mine, ...best.filter(s => !mine.has(s))].slice(0, Math.max(CFG.coins, mine.size));
-    for (const o of orders) if (RE_E.test(o.orderLinkId || "") && !next.includes(o.symbol)) await cancel(o.symbol, o.orderId);
-    if (next.join() !== coins.join()) log(`Монети (${next.length}): ${next.map(short).join(", ")}`);
-    coins = next; pickedAt = now(); save();
+    const sym = CFG.coin;
+    for (const o of orders) if (RE_E.test(o.orderLinkId || "") && o.symbol !== sym) await cancel(o.symbol, o.orderId);
+    const mine = coins.includes(sym) || OPEN[sym + "|Buy"] || OPEN[sym + "|Sell"];
+    const busyCoin = !mine && (positions.some(p => p.symbol === sym && +p.size > 0) || orders.some(o => o.symbol === sym && !RE_MINE.test(o.orderLinkId || "")));
+    if (busyCoin) { coins = []; errLog("busy", `${short(sym)}: на монеті вже є чужа позиція або ордери — не торгую, поки вони не зникнуть`); save(); return; }
+    coins = [sym]; pickedAt = now(); save();
   }
 
   // ВІДСКОК (навпаки до пробою): лімітка на купівлю під мінімумом, на продаж над максимумом за останні CFG.look хвилин
@@ -170,7 +163,7 @@ function create(host) {
         else log("Чужих/старих позицій на акаунті немає");
         cleaned = true;
       }
-      if (running && (now() - pickedAt > REPICK_MS || !coins.length)) await pick(positions, orders);
+      if (running && (!pickedAt || !coins.length)) await pick(positions, orders);
       const syms = [...new Set([...coins, ...Object.keys(OPEN).map(k => k.split("|")[0])])];
       if (!syms.length) { VIEW.rows = []; return; }
       const tk = await bx("/v5/market/tickers", { query: { category: "linear" } });
@@ -210,13 +203,18 @@ function create(host) {
       const v = Number(o && o[k]);
       if (o && o[k] !== "" && o[k] != null && Number.isFinite(v)) CFG[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], v));
     }
-    CFG.coins = Math.round(CFG.coins); lsSet("br.cfg", CFG); pickedAt = 0;
+    if (o && o.coin != null) { const c = String(o.coin).toUpperCase().replace(/[^A-Z0-9]/g, ""); CFG.coin = !c ? "" : c.endsWith("USDT") ? c : c + "USDT"; }
+    lsSet("br.cfg", CFG); pickedAt = 0;
   }
   async function start(cfg) {
     if (!keys()) return "Немає BYBIT_API_KEY / BYBIT_API_SECRET";
     if (cfg) setCfg(cfg);
+    if (!CFG.coin) throw new Error("Впишіть монету в поле «Монета»");
+    try { await inst(CFG.coin); } catch (e) { throw new Error("Немає такої монети на Bybit: " + CFG.coin); }
+    coins = coins.filter(c => OPEN[c + "|Buy"] || OPEN[c + "|Sell"]);
+    delete COOL[CFG.coin]; lsSet("br.cool", COOL);
     running = true; lsSet("br.run", true); pickedAt = 0;
-    log(`СТАРТ: ${CFG.coins} монет · ${CFG.usdt} USDT на позицію · відскок від рівнів за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}%`, "ok");
+    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · відскок від рівнів за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}%`, "ok");
     tick().catch(() => {});
     return "Запущено";
   }

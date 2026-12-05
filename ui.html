@@ -12,7 +12,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <h1>Щукин · нейтральний відскок</h1>
 <div id="top" class="mut">…</div>
 <div class="box">
-<label>Монет<input id="coins" inputmode="numeric"></label>
+<label>Монета<input id="coin" placeholder="напр. EVAA" autocapitalize="characters" autocomplete="off"></label>
 <label>USDT на позицію<input id="usdt" inputmode="decimal"></label>
 <label>Рівні за, хв<input id="look" inputmode="numeric"></label>
 <label>Тейк %<input id="take" inputmode="decimal"></label>
@@ -22,13 +22,13 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Купити ▼</th><th>Продати ▲</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="box" id="log"></div>
 <script>
-const $=id=>document.getElementById(id), F={coins:"coins",usdt:"usdt",look:"look",take:"take",stop:"stop_"};
+const $=id=>document.getElementById(id), F={coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_"};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 let filled=false;
 async function refresh(){
   try{
     const S=await (await fetch("/api/state",{cache:"no-store"})).json(), B=S.bot;
-    if(!filled){for(const k in F)$(F[k]).value=B.cfg[k];filled=true}
+    if(!filled){for(const k in F)$(F[k]).value=k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):B.cfg[k];filled=true}
     $("top").innerHTML=`${B.running?'<span class="up">ПРАЦЮЄ</span>':'<span class="dn">СТОП</span>'} · баланс ${S.acc.equity==null?"—":S.acc.equity.toFixed(2)} · результат ${B.stat.realized>=0?"+":""}${B.stat.realized.toFixed(2)} USDT · плюс ${B.stat.wins} / мінус ${B.stat.losses}${B.err||S.acc.err?'<br><span class="dn">'+esc(B.err||S.acc.err)+'</span>':""}`;
     $("start").disabled=B.running;$("stop").disabled=!B.running;
     $("rows").innerHTML=B.rows.map(r=>{const p=r.pos[0];return `<tr><td>${esc(r.sym.replace(/USDT$/,""))}</td><td>${r.last}</td><td>${r.up||"—"}</td><td>${r.dn||"—"}</td><td>${r.pos.map(p=>`<span class="${p.side==="Buy"?"up":"dn"}">${p.side==="Buy"?"лонг":"шорт"} ${p.avg}</span><br><span class="mut">тейк ${p.tp} · стоп ${p.sl}</span>`).join("<br>")||"—"}</td><td class="${p&&p.upnl<0?"dn":"up"}">${p?r.pos.reduce((a,x)=>a+x.upnl,0).toFixed(3):""}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">Натисніть СТАРТ</td></tr>';

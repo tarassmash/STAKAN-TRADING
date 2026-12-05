@@ -8,7 +8,7 @@
 "use strict";
 
 // ГОТОВІ ПАРАМЕТРИ (змінюються тільки змінними на Railway): крок і тейк 1 %, плече 3, залог на ногу = 10 % балансу, монета — найрухливіша зі списку.
-const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 1, ANCHOR = +process.env.ANCHOR_PCT || 1, FOLLOW = +process.env.ANCHOR_FOLLOW_PCT || 0.15, ESLIP = +process.env.ENTRY_SLIP_PCT || 0.1, TAKE_FAR = +process.env.TAKE_FAR_PCT || 3, ARM = +process.env.BE_ARM_PCT || 0.5, TRAIL_R = +process.env.TRAIL_RATIO || 0.25, MIN_PLUS = +process.env.MIN_PLUS_PCT || 0.15, MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
+const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 1, ANCHOR = +process.env.ANCHOR_PCT || 1, FOLLOW = +process.env.ANCHOR_FOLLOW_PCT || 0.15, ESLIP = +process.env.ENTRY_SLIP_PCT || 0.1, TAKE_FAR = +process.env.TAKE_FAR_PCT || 3, ADD_PCT = +process.env.ADD_PCT || 1, REC_PCT = +process.env.RECOVER_TAKE_PCT || 0.25, ARM = +process.env.BE_ARM_PCT || 0.5, TRAIL_R = +process.env.TRAIL_RATIO || 0.25, MIN_PLUS = +process.env.MIN_PLUS_PCT || 0.15, MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
 const STEP = +process.env.STEP_PCT || 0.5, LEV = +process.env.LEVERAGE || 3, USDT_PCT = +process.env.USDT_PCT || 10, MIN_TURN = (+process.env.MIN_TURN_M || 30) * 1e6, REPICK_MIN = +process.env.REPICK_MIN || 15;
 const DEF = { sym: "", step: STEP, usdt: 5, lev: LEV };
 const SLIP = 0.2;   // лімітна ціна входу не далі 0.2 % за тригером
@@ -106,7 +106,7 @@ function create(host) {
     pickedAt = now(); lsSet("an.pickedAt", pickedAt);
     if (next.join() !== old.join()) {
       CFG.syms = next; CFG.sym = next[0] || ""; saveCfg(); for (const c of Object.values(C)) c.levSet = false;
-      for (const sy of old.filter(x => !next.includes(x))) { try { const od = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sy, limit: 50 })).list || []; for (const o of od) if (/^an_e/.test(o.orderLinkId || "")) await cancel(sy, o.orderId); } catch (e) { /* ок */ } }
+      for (const sy of old.filter(x => !next.includes(x))) { try { const od = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sy, limit: 50 })).list || []; for (const o of od) if (/^an_[ea]/.test(o.orderLinkId || "")) await cancel(sy, o.orderId); } catch (e) { /* ок */ } }
       log(`⭐ Монети (${next.length}): ${next.map(short).join(", ")} · по ${legUsdt()} USDT на ногу (${TOTAL_PCT}% балансу ${EQ.toFixed(2)} порівну)`, "ok");
     }
     return true;
@@ -129,7 +129,8 @@ function create(host) {
   let paused = false;
   const PEAK = {}, EXITING = {};
   // трейлінг-тейк: далекий ліміт (TAKE_FAR %), а коли рух дав ≥ ARM % і ціна відкотилась на TRAIL_R від піку — виходжу лімітом по краю стакана, але тільки в плюс (≥ MIN_PLUS %)
-  function exitPx(key, leg, L, d, i, sym, bidPx, askPx) {
+  function exitPx(key, leg, L, d, i, sym, bidPx, askPx, rec) {
+    if (rec) return rnd(leg.avg * (1 + d * REC_PCT / 100), i.tick, L ? "up" : "down");   // після добору проти руху — швидкий вихід у плюс від середньої
     const last = c_last(sym), pk = PEAK[key] = L ? Math.max(PEAK[key] || 0, last, leg.avg) : Math.min(PEAK[key] || 1e18, last, leg.avg);
     const gain = d * (pk / leg.avg - 1) * 100, lock = leg.avg * (1 + d * Math.max(MIN_PLUS, gain * (1 - TRAIL_R)) / 100);
     if (gain >= ARM && (L ? last <= lock : last >= lock)) EXITING[key] = true;
@@ -195,16 +196,18 @@ function create(host) {
           const L = S === "Buy", d = L ? 1 : -1, leg = legs[S], key = sym + "|" + S;
           if (leg) {
             if (!prev || !prev[S]) { LEGSTEP[key] = step; lsSet("an.legstep", LEGSTEP); delete PEAK[key]; delete EXITING[key]; log(mine ? `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ПРОБІЙ ${leg.size} @ ${fmt(leg.avg)} · трейлінг-тейк (старт +${ARM}%, відкат ${TRAIL_R * 100}% від піку, мін. плюс +${MIN_PLUS}%)` : `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ${leg.size} @ ${fmt(leg.avg)} · тейк +${step}% @ ${fmt(leg.avg * (1 + d * step / 100))}`, "ok"); }
-            for (const o of entries[S]) await cancel(sym, o.orderId);   // нога є — другу заявку входу знімаю
-            const st = LEGSTEP[key] || step, price = mine ? exitPx(key, leg, L, d, i, sym, bid[sym], ask[sym]) : rnd(leg.avg * (1 + d * st / 100), i.tick, L ? "up" : "down"), ex = exits[S];
-            if (mine) {   // добір: один додатковий тригер у той самий бік (на ANCHOR % далі), поки набрано менше за TRANCHES частин і в межах MAX_POS
+            for (const o of entries[S]) if (!(mine && /^an_a/.test(o.orderLinkId || ""))) await cancel(sym, o.orderId);   // нога є — другу заявку входу знімаю (добір лишаю)
+            const st = LEGSTEP[key] || step, price = mine ? exitPx(key, leg, L, d, i, sym, bid[sym], ask[sym], leg.size * leg.avg >= CFG.usdt * (CFG.lev || 1) * (TRANCHES - 0.5)) : rnd(leg.avg * (1 + d * st / 100), i.tick, L ? "up" : "down"), ex = exits[S];
+            if (mine) {   // добір ПРОТИ руху: PostOnly-лімітка на ADD_PCT % гірше за вхід (знижує середню → вихід у плюс швидший); частин ≤ TRANCHES, номінал ≤ MAX_POS
               const used = leg.size * leg.avg, tn = CFG.usdt * (CFG.lev || 1), canAdd = running && !paused && used + tn * 0.6 <= MAX_POS && used < tn * (TRANCHES - 0.5);   // used — номінал позиції
-              const at = rnd(leg.avg * (1 + d * ANCHOR / 100), i.tick, L ? "up" : "down"), tg = trigs[S];
-              for (let k = canAdd ? 1 : 0; k < tg.length; k++) await cancel(sym, tg[k].orderId);
-              if (canAdd && !tg.length && (L ? c.last < +at : c.last > +at)) {
-                try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price: rnd(+at * (1 + d * ESLIP / 100), i.tick, L ? "down" : "up"), timeInForce: "GTC", qty: String(qtyFor(i, +at)), triggerPrice: at, triggerDirection: L ? 1 : 2, triggerBy: "LastPrice", positionIdx: idxFor(c, S), orderLinkId: "an_t" + now() + Math.floor(Math.random() * 1e4) }); log(`${short(sym)}: добір ${L ? "лонг" : "шорт"} @ ${at} (номінал зараз ${used.toFixed(1)} з ${MAX_POS} USDT)`, "info"); }
+              const adds = entries[S].filter(o => /^an_a/.test(o.orderLinkId || "")), edge = L ? bid[sym] : ask[sym];
+              const at = rnd(L ? Math.min(leg.avg * (1 - ADD_PCT / 100), edge || 1e18) : Math.max(leg.avg * (1 + ADD_PCT / 100), edge || 0), i.tick, L ? "down" : "up");
+              for (const o of trigs[S]) await cancel(sym, o.orderId);
+              for (let k = canAdd ? 1 : 0; k < adds.length; k++) await cancel(sym, adds[k].orderId);
+              if (canAdd && !adds.length && edge > 0) {
+                try { await post("/v5/order/create", { category: "linear", symbol: sym, side: S, orderType: "Limit", price: at, timeInForce: "PostOnly", qty: String(qtyFor(i, +at)), positionIdx: idxFor(c, S), orderLinkId: "an_a" + now() + Math.floor(Math.random() * 1e4) }); log(`${short(sym)}: добір ${L ? "лонг" : "шорт"} @ ${at} (номінал ${used.toFixed(1)} з ${MAX_POS} USDT) — після добору вихід +${REC_PCT}% від середньої`, "info"); }
                 catch (e) { errLog(c, "a" + S, `${short(sym)}: добір @ ${at}: ${e.message}`); }
-              }
+              } else if (canAdd && adds.length && Math.abs(+adds[0].price - +at) >= +i.tick * 2 && +at !== +adds[0].price && !(L ? +at > +adds[0].price : +at < +adds[0].price)) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: adds[0].orderId, price: at }); } catch (e) { /* виконався */ } }
             }
             for (let k = 1; k < ex.length; k++) await cancel(sym, ex[k].orderId);   // зайві виходи
             if (!ex.length) {
@@ -265,7 +268,7 @@ function create(host) {
   async function stop() {
     running = false; lsSet("an.run", false);
     for (const sym of [...HELD]) {   // знімаю тільки якорі; позиції і їх тейк-лімітки лишаються
-      try { const od = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sym, limit: 50 })).list || []; for (const o of od) if (/^an_e/.test(o.orderLinkId || "")) await cancel(sym, o.orderId); const so = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sym, orderFilter: "StopOrder", limit: 50 })).list || []; for (const o of so) if (/^an_t/.test(o.orderLinkId || "")) await cancel(sym, o.orderId); } catch (e) { /* ок */ }
+      try { const od = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sym, limit: 50 })).list || []; for (const o of od) if (/^an_[ea]/.test(o.orderLinkId || "")) await cancel(sym, o.orderId); const so = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sym, orderFilter: "StopOrder", limit: 50 })).list || []; for (const o of so) if (/^an_t/.test(o.orderLinkId || "")) await cancel(sym, o.orderId); } catch (e) { /* ок */ }
     }
     log("СТОП: заявки входу зняті. Відкриті ноги лишаються з лімітками тейка — закриваються тільки в плюс.", "info");
     return "Зупинено";

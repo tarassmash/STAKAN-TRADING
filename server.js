@@ -109,6 +109,7 @@ async function act(b) {
   if (what === "start") return await BOT.start(b.cfg);
   if (what === "stop") return await BOT.stop();
   if (what === "mult") return BOT.setMult(b.mult);
+  if (what === "mode") return BOT.setMode(b.mode);
   if (what === "save") { BOT.setCfg(b.cfg); return "Збережено"; }
   return "невідома команда";
 }

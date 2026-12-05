@@ -94,6 +94,7 @@ function create(host) {
   const posCap = (i) => MULT * Math.min(MAX_POS, TOTAL_M / Math.max(1, NMAX) * Math.max(1, Math.min(CFG.lev || 1, i.maxLev || 1))), sizesFor = (i) => { const cap = posCap(i); return WTS.map(w => cap * w / WSUM); };
   const filledOfS = (used, sz) => { let c = 0, n = 0; for (const x of sz) { c += x; if (used >= c * 0.85) n++; } return n; };
   const ENTRYPX = {};
+  let MODE = ["buy", "sell"].includes(lsGet("an.mode", "both")) ? lsGet("an.mode", "both") : "both";   // напрям входів: both / buy (тільки лонги) / sell (тільки шорти)
   let MULT = [1, 2, 4].includes(+lsGet("an.mult", 1)) ? +lsGet("an.mult", 1) : 1;   // множник розміру позиції 1× / 2× / 4× (кнопки в панелі)
   const maxLeg = () => TOTAL_M / Math.max(1, NMAX) * WTS[0] / WSUM;   // маржа першого входу (для показу)
   const legUsdt = () => Math.max(1, +maxLeg().toFixed(2));
@@ -176,7 +177,7 @@ function create(host) {
   async function trigLeg(sym, c, i, S, L, d, anyLeg, trigs, entries) {
     for (const o of entries[S]) await cancel(sym, o.orderId);
     const tg = trigs[S];
-    if (!running || paused || anyLeg) { for (const o of tg) await cancel(sym, o.orderId); return; }
+    if (!running || paused || anyLeg || (MODE === "buy" && !L) || (MODE === "sell" && L)) { for (const o of tg) await cancel(sym, o.orderId); return; }   // режим «тільки BUY/SELL» — тригери протилежної сторони не ставлю
     const last = c.last; if (!(last > 0)) return;
     const trig = rnd(last * (1 + d * ANCHOR / 100), i.tick, L ? "up" : "down"), price = rnd(+trig * (1 + d * ESLIP / 100), i.tick, L ? "down" : "up");
     for (let k = 1; k < tg.length; k++) await cancel(sym, tg[k].orderId);
@@ -327,11 +328,12 @@ function create(host) {
   function view() {
     const unreal = VIEW.rows.reduce((a, r) => a + r.pos.reduce((b, p) => b + (p.upnl || 0), 0), 0);
     return { running, cfg: Object.assign({ pickSym: SYMS()[0] || "" }, CFG), rows: VIEW.rows, cand: [], err: VIEW.err, paused, step: (VIEW.rows[0] && VIEW.rows[0].step) || STEP,
-      mult: MULT, posCap: +(MULT * Math.min(MAX_POS, TOTAL_M / Math.max(1, NMAX) * (CFG.lev || 1))).toFixed(1), pnl: { since: ST.since, realized: ST.realized || 0, unreal: +unreal.toFixed(4), total: +((ST.realized || 0) + unreal).toFixed(4), closed: ST.closed || 0 }, log: LOG.slice(0, 60) };
+      mode: MODE, mult: MULT, posCap: +(MULT * Math.min(MAX_POS, TOTAL_M / Math.max(1, NMAX) * (CFG.lev || 1))).toFixed(1), pnl: { since: ST.since, realized: ST.realized || 0, unreal: +unreal.toFixed(4), total: +((ST.realized || 0) + unreal).toFixed(4), closed: ST.closed || 0 }, log: LOG.slice(0, 60) };
   }
   timer = setInterval(() => { tick().catch(() => {}); }, 3000);
   function setMult(m) { m = +m; if (![1, 2, 4].includes(m)) return "Множник: 1, 2 або 4"; MULT = m; lsSet("an.mult", m); log(`Розмір позиції ×${m} (стеля ${MAX_POS * m} USDT номіналу на монету; діє для нових входів і добирів)`, "info"); return "Розмір позиції ×" + m; }
-  return { start, stop, setCfg: () => {}, setMult, view };
+  function setMode(m) { if (!["both", "buy", "sell"].includes(m)) return "Режим: both, buy або sell"; MODE = m; lsSet("an.mode", m); log(m === "both" ? "Режим: BUY і SELL (обидва напрямки)" : m === "buy" ? "Режим: ТІЛЬКИ BUY — нові входи лише в лонг (шорт-тригери знімаю; відкриті позиції веду як раніше)" : "Режим: ТІЛЬКИ SELL — нові входи лише в шорт (лонг-тригери знімаю; відкриті позиції веду як раніше)", "info"); return "Режим: " + m; }
+  return { start, stop, setCfg: () => {}, setMult, setMode, view };
 }
 
 module.exports = { create };

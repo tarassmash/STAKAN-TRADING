@@ -108,6 +108,7 @@ async function act(b) {
   const what = String(b.what || "");
   if (what === "start") return await BOT.start(b.cfg);
   if (what === "stop") return await BOT.stop();
+  if (what === "mult") return BOT.setMult(b.mult);
   if (what === "save") { BOT.setCfg(b.cfg); return "Збережено"; }
   return "невідома команда";
 }

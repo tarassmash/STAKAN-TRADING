@@ -27,6 +27,7 @@
   .log { height:170px; overflow-y:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:8px; }
   .log .ok { color:var(--green); } .log .err { color:var(--red); } .log .info { color:var(--muted); }
   .tbl { overflow-x:auto; }
+  .mb { background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:8px; padding:7px 16px; font-weight:800; cursor:pointer; } .mb.on { color:#000; background:var(--yellow); border-color:var(--yellow); }
   #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:4px; }
   .gc { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:4px 6px 2px; cursor:pointer; min-width:0; }
   .gc.sel { border-color:var(--yellow); } .gc.pos { border-color:#3b82f6; }
@@ -41,6 +42,8 @@
 </header>
 <div class="wrap">
   <div class="panel">
+    <div id="multRow" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px"><span class="mut" style="font-size:.8rem">Розмір позиції:</span>
+      <button class="mb" data-m="1">1×</button><button class="mb" data-m="2">2×</button><button class="mb" data-m="4">4×</button><span id="multInfo" class="mut" style="font-size:.78rem"></span></div>
     <button class="btn" id="go">▶ ЗАПУСТИТИ</button>
     <div class="stats" id="stats"></div>
   </div>
@@ -84,8 +87,15 @@ $("go").onclick = () => {
   const c = S && S.bot.cfg || {}, B2 = S && S.bot || {};
   if (confirm(`Запустити авто-торгівлю РЕАЛЬНИМИ ордерами?\nМонету бот обере сам (найрухливіша) · лонг і шорт одночасно · розумний крок/тейк за волатильністю (зараз ≈${B2.step}%) · залог ≈${c.usdt} USDT на ногу × плече ${c.lev}`)) act("start");
 };
+document.querySelectorAll(".mb").forEach(b => { b.onclick = async () => {
+  const m = +b.dataset.m, cur = S && S.bot ? +S.bot.mult || 1 : 1; if (m === cur) return;
+  if (m > cur && !confirm(`Збільшити розмір позиції до ×${m}?\nСтеля на монету стане ~${((S && S.bot && S.bot.posCap) || 0) / cur * m} USDT номіналу, ризик теж у ${m / cur} раза більший. Діє для нових входів і добирів.`)) return;
+  const r = await fetch("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ what: "mult", mult: m }) }).then(r => r.json()).catch(() => ({ error: "немає зв'язку з сервером" }));
+  if (r.error) alert(r.error); else if (r.text) toast(r.text); await load();
+}; });
 function render() {
   if (!S) return; const B = S.bot, c = B.cfg;
+  document.querySelectorAll(".mb").forEach(b => b.classList.toggle("on", +b.dataset.m === (+B.mult || 1))); if ($("multInfo")) $("multInfo").textContent = "стеля ~" + (B.posCap || "—") + " USDT номіналу на монету";
   $("keys").textContent = S.keys ? "ключі Bybit ✓" : "немає ключів"; $("keys").className = "badge" + (S.keys ? " on" : "");
   $("runBadge").textContent = B.running ? "ПРАЦЮЄ 24/7" : "СТОП"; $("runBadge").className = "badge" + (B.running ? " on" : "");
   $("go").textContent = B.running ? "■ ЗУПИНИТИ" : "▶ ЗАПУСТИТИ"; $("go").className = "btn" + (B.running ? " stop" : "");

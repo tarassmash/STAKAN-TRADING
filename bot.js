@@ -91,9 +91,10 @@ function create(host) {
   const WTS = (process.env.TRANCHE_WEIGHTS || "0.24,0.32,0.44").split(",").map(Number).filter(x => x > 0), WSUM = WTS.reduce((a, x) => a + x, 0) || 1;
   const TRANCHES = WTS.length, ADD2 = +process.env.ADD2_PCT || 3;   // вхід малий, перший добір більший, найдальший «крайній» добір — найбільший лот
   const MAX_POS = +process.env.MAX_POS_USDT || 25;   // жорстка стеля НОМІНАЛУ однієї позиції (вхід + добори), незалежно від плеча
-  const posCap = (i) => Math.min(MAX_POS, TOTAL_M / Math.max(1, NMAX) * Math.max(1, Math.min(CFG.lev || 1, i.maxLev || 1))), sizesFor = (i) => { const cap = posCap(i); return WTS.map(w => cap * w / WSUM); };
+  const posCap = (i) => MULT * Math.min(MAX_POS, TOTAL_M / Math.max(1, NMAX) * Math.max(1, Math.min(CFG.lev || 1, i.maxLev || 1))), sizesFor = (i) => { const cap = posCap(i); return WTS.map(w => cap * w / WSUM); };
   const filledOfS = (used, sz) => { let c = 0, n = 0; for (const x of sz) { c += x; if (used >= c * 0.85) n++; } return n; };
   const ENTRYPX = {};
+  let MULT = [1, 2, 4].includes(+lsGet("an.mult", 1)) ? +lsGet("an.mult", 1) : 1;   // множник розміру позиції 1× / 2× / 4× (кнопки в панелі)
   const maxLeg = () => TOTAL_M / Math.max(1, NMAX) * WTS[0] / WSUM;   // маржа першого входу (для показу)
   const legUsdt = () => Math.max(1, +maxLeg().toFixed(2));
   async function refreshAcc() {
@@ -326,10 +327,11 @@ function create(host) {
   function view() {
     const unreal = VIEW.rows.reduce((a, r) => a + r.pos.reduce((b, p) => b + (p.upnl || 0), 0), 0);
     return { running, cfg: Object.assign({ pickSym: SYMS()[0] || "" }, CFG), rows: VIEW.rows, cand: [], err: VIEW.err, paused, step: (VIEW.rows[0] && VIEW.rows[0].step) || STEP,
-      pnl: { since: ST.since, realized: ST.realized || 0, unreal: +unreal.toFixed(4), total: +((ST.realized || 0) + unreal).toFixed(4), closed: ST.closed || 0 }, log: LOG.slice(0, 60) };
+      mult: MULT, posCap: +(MULT * Math.min(MAX_POS, TOTAL_M / Math.max(1, NMAX) * (CFG.lev || 1))).toFixed(1), pnl: { since: ST.since, realized: ST.realized || 0, unreal: +unreal.toFixed(4), total: +((ST.realized || 0) + unreal).toFixed(4), closed: ST.closed || 0 }, log: LOG.slice(0, 60) };
   }
   timer = setInterval(() => { tick().catch(() => {}); }, 3000);
-  return { start, stop, setCfg: () => {}, view };
+  function setMult(m) { m = +m; if (![1, 2, 4].includes(m)) return "Множник: 1, 2 або 4"; MULT = m; lsSet("an.mult", m); log(`Розмір позиції ×${m} (стеля ${MAX_POS * m} USDT номіналу на монету; діє для нових входів і добирів)`, "info"); return "Розмір позиції ×" + m; }
+  return { start, stop, setCfg: () => {}, setMult, view };
 }
 
 module.exports = { create };

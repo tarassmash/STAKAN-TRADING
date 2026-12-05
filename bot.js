@@ -225,10 +225,46 @@ function create(host) {
     tick().catch(() => {});
     return "Зупинено";
   }
+  // дані для графіка: свічки, живі заявки, позиція і виконання по вписаній монеті
+  let chartCache = null;
+  async function chart(tf) {
+    const sym = CFG.coin, interval = ["1", "5", "15", "60"].includes(String(tf)) ? String(tf) : "1";
+    if (!sym) return { sym: "" };
+    const key = sym + interval;
+    if (chartCache && chartCache.key === key && now() - chartCache.at < 2000) return chartCache.data;
+    const q = { category: "linear", symbol: sym };
+    const [k, o1, o2, p, e, i] = await Promise.all([
+      bx("/v5/market/kline", { query: { ...q, interval, limit: 300 } }),
+      keys() ? priv("GET", "/v5/order/realtime", q) : {},
+      keys() ? priv("GET", "/v5/order/realtime", { ...q, orderFilter: "StopOrder" }) : {},
+      keys() ? priv("GET", "/v5/position/list", q) : {},
+      keys() ? priv("GET", "/v5/execution/list", { ...q, limit: 100 }) : {},
+      inst(sym),
+    ]);
+    const orders = [...(o1.list || []), ...(o2.list || [])].filter((o, n, a) => a.findIndex(x => x.orderId === o.orderId) === n);
+    const lines = [];
+    for (const o of orders) {
+      if (o.reduceOnly && !RE_X.test(o.orderLinkId || "")) continue;   // стоп біржі беру з позиції
+      const trig = +o.triggerPrice || 0, buy = o.side === "Buy";
+      lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : (buy ? "BUY" : "SELL") + (trig ? " STOP" : " LIMIT") });
+    }
+    for (const x of (p.list || []).filter(x => +x.size > 0)) {
+      lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size });
+      if (+x.stopLoss) lines.push({ price: +x.stopLoss, kind: "stop", title: "СТОП" });
+    }
+    const data = {
+      sym, tf: interval, tick: i.tick,
+      candles: (k.list || []).map(c => [+c[0], +c[1], +c[2], +c[3], +c[4]]).reverse(),
+      lines: lines.filter(l => l.price > 0),
+      fills: (e.list || []).filter(x => (x.execType || "Trade") === "Trade").map(x => [+x.execTime, x.side, +x.execPrice]).reverse(),
+    };
+    chartCache = { key, at: now(), data };
+    return data;
+  }
   const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG });
 
   const timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
   if (timer.unref && process.env.BOT_UNREF) timer.unref();
-  return { start, stop, setCfg, view, tick };
+  return { start, stop, setCfg, view, tick, chart };
 }
 module.exports = { create };

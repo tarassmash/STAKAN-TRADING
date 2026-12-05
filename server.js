@@ -131,6 +131,9 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/healthz") return json(200, { ok: true });
     if (!authorised(req)) { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="Shukin Breakout"' }); return res.end("Потрібен пароль (UI_PASSWORD)"); }
     if (url.pathname === "/api/state") return json(200, state());
+    if (url.pathname === "/api/chart") {
+      try { return json(200, await BOT.chart(url.searchParams.get("tf"))); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
+    }
     if (req.method === "POST" && url.pathname.startsWith("/api/")) {
       if (!PASSWORD) return json(200, { error: "Задайте UI_PASSWORD у Railway → Variables, щоб керувати ботом зі сторінки" });
       const b = await readBody(req);

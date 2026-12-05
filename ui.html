@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Щукин · пробої</title>
 <style>
-body{margin:0;padding:12px;background:#0f1115;color:#e8e8e8;font:15px/1.4 system-ui,sans-serif;max-width:760px;margin:auto}
+body{margin:0;padding:12px;background:#0f1115;color:#e8e8e8;font:15px/1.4 system-ui,sans-serif;max-width:1100px;margin:auto}
 h1{font-size:20px;margin:4px 0}.mut{color:#8b90a0}.up{color:#22c55e}.dn{color:#ef4444}
 .box{background:#171a21;border-radius:12px;padding:12px;margin:10px 0;overflow-x:auto}
 label{display:inline-block;margin:0 8px 8px 0;font-size:13px;color:#8b90a0}input{display:block;width:90px;padding:8px;border-radius:8px;border:1px solid #333;background:#0f1115;color:#fff;font-size:16px}
 button{padding:12px 20px;border:0;border-radius:10px;font-size:16px;color:#fff;margin-right:8px}#start{background:#16a34a}#stop{background:#dc2626}button:disabled{opacity:.4}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;text-align:right;border-bottom:1px solid #242833;white-space:nowrap}td:first-child,th:first-child{text-align:left}
+#chart{height:460px}.tf button{padding:6px 12px;font-size:13px;background:#242833}.tf button.on{background:#2563eb}
 #log div{font-size:13px;padding:2px 0}
 </style></head><body>
 <h1>Щукин · нейтральні пробої</h1>
@@ -19,8 +20,10 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <label>Стоп %<input id="stop_" inputmode="decimal"></label>
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
+<div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Buy Stop ▲</th><th>Sell Stop ▼</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="box" id="log"></div>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
 const $=id=>document.getElementById(id), F={coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_"};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
@@ -42,4 +45,38 @@ async function act(what){
 }
 $("start").onclick=()=>act("start");$("stop").onclick=()=>act("stop");
 refresh();setInterval(refresh,3000);
+
+let chart=null,series=null,tf="1",shown="",priceLines=[],lineSig="",busyC=false;
+const COL={buy:"#22c55e",sell:"#ef4444",take:"#38bdf8",stop:"#f97316",entry:"#e8e8e8"};
+const TZ=-new Date().getTimezoneOffset()*60;
+function initChart(){
+  if(!window.LightweightCharts){$("cmsg").textContent="не завантажилась бібліотека графіка";return false}
+  chart=LightweightCharts.createChart($("chart"),{autoSize:true,layout:{background:{color:"#171a21"},textColor:"#8b90a0"},grid:{vertLines:{color:"#20242e"},horzLines:{color:"#20242e"}},timeScale:{timeVisible:true,secondsVisible:false},crosshair:{mode:0}});
+  series=chart.addCandlestickSeries({upColor:"#22c55e",downColor:"#ef4444",borderVisible:false,wickUpColor:"#22c55e",wickDownColor:"#ef4444"});
+  return true;
+}
+async function drawChart(){
+  if(busyC||(!chart&&!initChart()))return;busyC=true;
+  try{
+    const want=tf, D=await (await fetch("/api/chart?tf="+want,{cache:"no-store"})).json();
+    if(want!==tf)return;
+    if(D.error){$("cmsg").textContent=D.error;return}
+    if(!D.sym){$("cmsg").textContent="впишіть монету і натисніть СТАРТ";return}
+    $("cmsg").textContent="";$("csym").textContent=D.sym.replace(/USDT$/,"");
+    const prec=(String(D.tick).split(".")[1]||"").length;
+    series.applyOptions({priceFormat:{type:"price",precision:prec,minMove:+D.tick}});
+    series.setData(D.candles.map(c=>({time:c[0]/1000+TZ,open:c[1],high:c[2],low:c[3],close:c[4]})));
+    const sec=+D.tf*60, first=D.candles.length?D.candles[0][0]/1000:0;
+    series.setMarkers(D.fills.filter(f=>f[0]/1000>=first).map(f=>({time:Math.floor(f[0]/1000/sec)*sec+TZ,position:f[1]==="Buy"?"belowBar":"aboveBar",shape:f[1]==="Buy"?"arrowUp":"arrowDown",color:f[1]==="Buy"?COL.buy:COL.sell})));
+    const sig=JSON.stringify(D.lines);
+    if(sig!==lineSig){
+      priceLines.forEach(l=>series.removePriceLine(l));
+      priceLines=D.lines.map(l=>series.createPriceLine({price:l.price,color:COL[l.kind],lineWidth:l.kind==="entry"?2:1,lineStyle:l.kind==="entry"?0:2,axisLabelVisible:true,title:l.title}));
+      lineSig=sig;
+    }
+    if(shown!==D.sym+D.tf){shown=D.sym+D.tf;chart.timeScale().setVisibleLogicalRange({from:D.candles.length-90,to:D.candles.length+5})}
+  }catch(e){$("cmsg").textContent="немає зв'язку"}finally{busyC=false}
+}
+document.querySelectorAll("[data-tf]").forEach(b=>b.onclick=()=>{tf=b.dataset.tf;document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("on",x===b));drawChart()});
+drawChart();setInterval(drawChart,3000);
 </script></body></html>

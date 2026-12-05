@@ -282,16 +282,22 @@ load(); setInterval(load, 2000);
     c.forEach((k, i) => { const x = x0 + i * step + step / 2, up = k.c >= k.o, col = up ? "#0ecb81" : "#f6465d"; ctx.strokeStyle = col; ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y(k.h)); ctx.lineTo(x, y(k.l)); ctx.stroke(); const t = y(Math.max(k.o, k.c)); ctx.fillRect(x - step * 0.3, t, step * 0.6, Math.max(1, y(Math.min(k.o, k.c)) - t)); });
     for (const l of lines) { if (l[0] < lo || l[0] > hi) continue; ctx.strokeStyle = l[1]; ctx.setLineDash(l[2]); ctx.beginPath(); ctx.moveTo(0, y(l[0])); ctx.lineTo(W, y(l[0])); ctx.stroke(); ctx.setLineDash([]); }
   }
+  let ORDER = "";
+  function setT(el, t) { if (el.textContent !== t) el.textContent = t; }
   function render() {
-    const S = window.S; if (!S || !S.bot) return; const rows = S.bot.rows.slice().sort((a, b) => (b.pos.length - a.pos.length) || a.sym.localeCompare(b.sym));
-    $("gN").textContent = rows.length;
+    // стабільний порядок (за назвою) — картки не стрибають; DOM переставляю лише коли склад монет змінився; малюю лише змінені картки
+    const S = window.S; if (!S || !S.bot) return; const rows = S.bot.rows.slice().sort((a, b) => a.sym.localeCompare(b.sym));
+    setT($("gN"), String(rows.length));
     const keep = new Set(rows.map(r => r.sym)); for (const k of Object.keys(CARDS)) if (!keep.has(k)) { CARDS[k].el.remove(); delete CARDS[k]; }
+    const ord = rows.map(r => r.sym).join(",");
     for (const r of rows) {
-      const card = ensure(r), pn = (r.pos || []).reduce((a, p) => a + (+p.upnl || 0), 0);
-      card.b.textContent = short(r.sym) + " " + fx(r.last); card.p.textContent = r.pos && r.pos.length ? (pn >= 0 ? "+" : "") + pn.toFixed(2) + "$" : ""; card.p.className = "p " + (pn >= 0 ? "up" : "dn");
+      const card = ensure(r), pn = (r.pos || []).reduce((a, p) => a + (+p.upnl || 0), 0), kk = K[r.sym] || [], kl = kk[kk.length - 1];
+      setT(card.b, short(r.sym) + " " + fx(r.last)); setT(card.p, r.pos && r.pos.length ? (pn >= 0 ? "+" : "") + pn.toFixed(2) + "$" : ""); const pc = "p " + (pn >= 0 ? "up" : "dn"); if (card.p.className !== pc) card.p.className = pc;
       card.el.classList.toggle("pos", !!(r.pos && r.pos.length)); card.el.classList.toggle("sel", window.PICKSYM === r.sym);
-      grid.appendChild(card.el); drawCard(r, card);
+      const sig = [r.last, r.up, r.dn, (r.pos || []).map(p => p.avg + "/" + p.exit).join(";"), kk.length, kl ? kl.c + "/" + kl.h + "/" + kl.l : "", card.cv.clientWidth, card.cv.clientHeight].join("|");
+      if (card.sig !== sig) { card.sig = sig; drawCard(r, card); }
     }
+    if (ord !== ORDER) { ORDER = ord; const fr = document.createDocumentFragment(); for (const r of rows) fr.appendChild(CARDS[r.sym].el); grid.appendChild(fr); }
   }
   setInterval(render, 1000);
 })();

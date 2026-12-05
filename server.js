@@ -136,6 +136,9 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/api/scan") {
       try { return json(200, await BOT.scan()); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
     }
+    if (url.pathname === "/api/gridscan") {
+      try { return json(200, await BOT.gridScan(url.searchParams.get("step"))); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
+    }
     if (url.pathname === "/api/test") {
       try { return json(200, await BOT.backtest(url.searchParams.get("coin"))); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
     }

@@ -29,7 +29,8 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <label>Стоп за краєм %<input id="g_stop" inputmode="decimal"></label>
 <label>Трейлінг сітки<select id="g_follow"><option value="1">іти за ціною вверх/вниз</option><option value="0">вимкнено</option></select></label>
 <div><button id="gon" style="background:#0d9488">Розкинути сітку</button><button id="goff" style="background:#57534e">Прибрати сітку</button></div>
-<div id="ginfo" class="mut"></div></div>
+<div id="ginfo" class="mut"></div>
+<button id="gscan" style="background:#7c3aed">🔍 Знайти монету для сітки</button><div id="gsres" class="mut"></div></div>
 <div class="box"><button id="scan" style="background:#7c3aed">🔍 Знайти тренд</button><div id="sres" class="mut"></div></div>
 <div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1s">1с</button><button data-tf="5s">5с</button><button data-tf="15s">15с</button><button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Тригер BUY</th><th>Тригер SELL</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -80,6 +81,15 @@ $("scan").onclick=async()=>{
     out.innerHTML=R.list.length?`<table><tr><th>Монета</th><th>Рух за 4 год</th><th>Макс. відкат</th><th>Рівність</th><th>Обіг, млн</th></tr>${R.list.map(r=>`<tr data-coin="${esc(r.sym.replace(/USDT$/,""))}" style="cursor:pointer"><td><b>${esc(r.sym.replace(/USDT$/,""))}</b></td><td class="${r.move>0?"up":"dn"}">${r.move>0?"+":""}${r.move}%</td><td>${r.back}%</td><td>${Math.round(r.eff*100)}%</td><td>${r.turn}</td></tr>`).join("")}</table><p>Натисніть на монету, щоб вписати її в поле, потім СТОП і СТАРТ.</p>`:"зараз немає рівних трендів";
     out.querySelectorAll("[data-coin]").forEach(tr=>tr.onclick=()=>{$("coin").value=tr.dataset.coin;scrollTo({top:0,behavior:"smooth"})});
   }catch(e){out.textContent="помилка"}finally{$("scan").disabled=false}
+};
+$("gscan").onclick=async()=>{
+  const out=$("gsres");$("gscan").disabled=true;out.textContent="шукаю…";
+  try{
+    const R=await (await fetch("/api/gridscan?step="+encodeURIComponent($("g_step").value),{cache:"no-store"})).json();
+    if(R.error){out.textContent=R.error;return}
+    out.innerHTML=R.list.length?`<table><tr><th>Монета</th><th>Ходів ≥${R.step}% за годину</th><th>Діапазон</th><th>Рух в один бік</th><th>Обіг, млн</th></tr>${R.list.map(r=>`<tr data-coin="${esc(r.sym.replace(/USDT$/,""))}" style="cursor:pointer"><td><b>${esc(r.sym.replace(/USDT$/,""))}</b></td><td>${r.swings}</td><td>${r.range}%</td><td class="${r.move>0?"up":"dn"}">${r.move>0?"+":""}${r.move}%</td><td>${r.turn}</td></tr>`).join("")}</table><p>Натисніть на монету, щоб вписати її в поле вгорі. Це минула година, а не прогноз.</p>`:"за останню годину підходящих немає — спробуйте менший крок";
+    out.querySelectorAll("[data-coin]").forEach(tr=>tr.onclick=()=>{$("coin").value=tr.dataset.coin;scrollTo({top:0,behavior:"smooth"})});
+  }catch(e){out.textContent="помилка"}finally{$("gscan").disabled=false}
 };
 $("test").onclick=async()=>{
   const out=$("tres");$("test").disabled=true;out.textContent="рахую…";

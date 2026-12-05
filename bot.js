@@ -372,6 +372,40 @@ function create(host) {
     }
     return { list: out.filter(r => Math.abs(r.move) >= 2).sort((a, b) => b.score - a.score).slice(0, 10) };
   }
+  // кандидати для нейтральної сітки: за останню годину багато ходів туди-сюди й мало руху в один бік
+  async function gridScan(stepPct) {
+    const step = Math.max(0.15, Math.min(5, Number(String(stepPct || "").replace(",", ".")) || 0.5));
+    const t = (await bx("/v5/market/tickers", { query: { category: "linear" } })).list || [];
+    const day = x => (+x.highPrice24h - +x.lowPrice24h) / +x.lowPrice24h || 0;
+    const cand = t.filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= 5e6).sort((a, b) => day(b) - day(a)).slice(0, 100);
+    const out = [];
+    for (let n = 0; n < cand.length; n += 8) {
+      await Promise.all(cand.slice(n, n + 8).map(async (x) => {
+        try {
+          const k = ((await bx("/v5/market/kline", { query: { category: "linear", symbol: x.symbol, interval: "1", limit: 60 } })).list || []).reverse();
+          const r = chop(k, step);
+          if (r) out.push(Object.assign({ sym: x.symbol, turn: Math.round(+x.turnover24h / 1e6) }, r));
+        } catch (e) { /* пропускаю монету */ }
+      }));
+    }
+    return { step, list: out.filter(r => r.swings >= 3 && Math.abs(r.move) <= r.range / 2).sort((a, b) => b.score - a.score).slice(0, 10) };
+  }
+  function chop(k, step) {   // swings = ходи туди або назад розміром не менше кроку (по цінах закриття 1 хв)
+    if (k.length < 50) return null;
+    const c = k.map(x => +x[4]), hi = Math.max(...k.map(x => +x[2])), lo = Math.min(...k.map(x => +x[3]));
+    let dir = 0, ext = c[0], swings = 0;
+    let low = c[0], high = c[0];
+    for (const p of c) {
+      if (!dir) {   // перший хід
+        low = Math.min(low, p); high = Math.max(high, p);
+        if ((p / low - 1) * 100 >= step) { dir = 1; ext = p; swings++; }
+        else if ((p / high - 1) * 100 <= -step) { dir = -1; ext = p; swings++; }
+      } else if (dir * (p - ext) > 0) ext = p;
+      else if (-dir * (p / ext - 1) * 100 >= step) { dir = -dir; ext = p; swings++; }
+    }
+    const range = (hi / lo - 1) * 100, move = (c[c.length - 1] / c[0] - 1) * 100;
+    return { swings, range: +range.toFixed(2), move: +move.toFixed(2), score: +(swings * (1 - Math.min(1, Math.abs(move) / (range || 1)))).toFixed(2) };
+  }
   function trend(c) {
     if (c.length < 40) return null;
     const move = (c[c.length - 1] / c[0] - 1) * 100, d = move >= 0 ? 1 : -1;
@@ -388,6 +422,6 @@ function create(host) {
 
   const timer = setInterval(() => { tick().catch(() => {}); if (keys()) GRID.tick().catch(() => {}); }, TICK_MS);
   if (timer.unref && process.env.BOT_UNREF) timer.unref();
-  return { start, stop, setCfg, view, tick, chart, backtest, scan, gridStart, gridOff, gridTick: () => GRID.tick() };
+  return { start, stop, setCfg, view, tick, chart, backtest, scan, gridScan, gridStart, gridOff, gridTick: () => GRID.tick() };
 }
 module.exports = { create };

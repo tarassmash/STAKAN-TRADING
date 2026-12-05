@@ -4,10 +4,9 @@
 // Жодних доборів, фільтрів, хеджів і розвантажень.
 "use strict";
 
-const DEF = { usdt: 10, look: 30, take: 1.5, stop: 1 };
-const LIMITS = { usdt: [5, 100], look: [5, 200], take: [0.3, 20], stop: [0.3, 10] };
+const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1 };
+const LIMITS = { usdt: [5, 100], look: [1, 200], take: [0.3, 20], stop: [0.3, 10] };
 const SLIP = 0.2;            // лімітна ціна входу не далі 0.2 % за тригером
-const COOL_MS = 30 * 60000;    // після мінусової угоди монета відпочиває
 
 function create(host) {
   const { bx, lsGet, lsSet, keys } = host;
@@ -25,12 +24,13 @@ function create(host) {
   ST.seen = ST.seen || [];
   const LOG = lsGet("br.log", []);
   const VIEW = { rows: [], err: "" };
-  const COOL = lsGet("br.cool", {}), HL = {};
+  const HL = {};
+  if (!lsGet("br.look1", false)) { CFG.look = 1; lsSet("br.cfg", CFG); lsSet("br.look1", true); }
   // рівні пробою: максимум і мінімум за останні CFG.look хвилин
   async function levels(sym) {
     const c = HL[sym];
-    if (c && now() - c.at < 10000 && c.look === CFG.look) return c;
-    const k = (await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: CFG.look } })).list || [];
+    if (c && now() - c.at < 5000 && c.look === CFG.look) return c;
+    const k = (await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: CFG.look + 1 /* попередні хвилини + поточна */ } })).list || [];
     if (!k.length) return null;
     return (HL[sym] = { at: now(), look: CFG.look, hh: Math.max(...k.map(x => +x[2])), ll: Math.min(...k.map(x => +x[3])) });
   }
@@ -150,7 +150,6 @@ function create(host) {
     } catch (e) { /* без суми */ }
     if (pnl != null) { ST.realized = +(ST.realized + pnl).toFixed(4); if (pnl >= 0) ST.wins++; else ST.losses++; }
     log(`${short(sym)}: ${side === "Buy" ? "лонг" : "шорт"} закрито ${pnl == null ? "(суму дивись у Bybit)" : (pnl >= 0 ? "+" : "") + pnl.toFixed(4) + " USDT"}`, pnl != null && pnl < 0 ? "err" : "ok");
-    if (pnl != null && pnl < 0) { COOL[sym] = now() + COOL_MS; lsSet("br.cool", COOL); log(`${short(sym)}: пауза 30 хв після мінуса`); }
     delete OPEN[sym + "|" + side]; save();
   }
 
@@ -191,7 +190,7 @@ function create(host) {
             row.pos.push({ side: p.side, size: +p.size, avg: +p.avgPrice, upnl: +p.unrealisedPnl || 0, tp: m.tp, sl: m.sl });
           }
           for (const o of mine) if (o.reduceOnly && RE_X.test(o.orderLinkId) && !pos.some(p => p.side !== o.side)) await cancel(sym, o.orderId);
-          if (pos.length || !running || !coins.includes(sym) || COOL[sym] > now()) { for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId); }
+          if (pos.length || !running || !coins.includes(sym)) { for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId); }
           else { row.up = await arm(sym, px, "Buy", mine); row.dn = await arm(sym, px, "Sell", mine); }
           rows.push(row);
         } catch (e) { errLog(sym, `${short(sym)}: ${e.message}`); }
@@ -215,7 +214,6 @@ function create(host) {
     if (!CFG.coin) throw new Error("Впишіть монету в поле «Монета»");
     try { await inst(CFG.coin); } catch (e) { throw new Error("Немає такої монети на Bybit: " + CFG.coin); }
     coins = coins.filter(c => OPEN[c + "|Buy"] || OPEN[c + "|Sell"]);
-    delete COOL[CFG.coin]; lsSet("br.cool", COOL);
     running = true; lsSet("br.run", true); pickedAt = 0;
     log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · пробій за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}%`, "ok");
     tick().catch(() => {});

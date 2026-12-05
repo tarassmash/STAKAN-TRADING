@@ -131,6 +131,9 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/healthz") return json(200, { ok: true });
     if (!authorised(req)) { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="Shukin Breakout"' }); return res.end("Потрібен пароль (UI_PASSWORD)"); }
     if (url.pathname === "/api/state") return json(200, state());
+    if (url.pathname === "/api/test") {
+      try { return json(200, await BOT.backtest(url.searchParams.get("coin"))); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
+    }
     if (url.pathname === "/api/chart") {
       try { return json(200, await BOT.chart(url.searchParams.get("tf"))); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
     }
@@ -156,5 +159,7 @@ process.on("uncaughtException", (e) => log("uncaughtException", e && e.stack || 
   await refreshAccount();
   if (ACC.err) log("Bybit: " + ACC.err);
   setInterval(refreshAccount, 15000);
+  // разовий тест на історії по вписаній монеті — підсумок у лог сервера
+  BOT.backtest().then(r => log("BACKTEST " + JSON.stringify(r))).catch(e => log("BACKTEST " + e.message));
   setInterval(syncTime, 30 * 60000);
 })();

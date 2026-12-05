@@ -281,10 +281,27 @@ function create(host) {
     chartCache = { key, at: now(), data };
     return data;
   }
+  // тест на історії: тільки читає свічки, нічого не торгує
+  async function backtest(coin, days = 7) {
+    let sym = String(coin || CFG.coin || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!sym) throw new Error("Впишіть монету");
+    if (!sym.endsWith("USDT")) sym += "USDT";
+    const i = await inst(sym), got = new Map();
+    let end;
+    for (let k = 0; k < 20 && got.size < days * 1440; k++) {
+      const l = (await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: 1000, end } })).list || [];
+      if (!l.length) break;
+      for (const c of l) got.set(+c[0], [+c[0], +c[1], +c[2], +c[3], +c[4]]);
+      end = Math.min(...l.map(c => +c[0])) - 1;
+    }
+    const candles = [...got.values()].sort((a, b) => a[0] - b[0]).slice(-days * 1440);
+    if (candles.length < 500) throw new Error("замало історії по " + sym);
+    return Object.assign({ sym }, require("./backtest").report(candles, +i.tick, CFG));
+  }
   const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG });
 
   const timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
   if (timer.unref && process.env.BOT_UNREF) timer.unref();
-  return { start, stop, setCfg, view, tick, chart };
+  return { start, stop, setCfg, view, tick, chart, backtest };
 }
 module.exports = { create };

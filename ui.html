@@ -1,307 +1,45 @@
 <!doctype html>
-<html lang="uk">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Щукін · нейтральний хедж</title>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Щукин · пробої</title>
 <style>
-  :root { --bg:#0b0e11; --panel:#12161c; --border:#2b3139; --text:#eaecef; --muted:#848e9c; --green:#0ecb81; --red:#f6465d; --yellow:#f0b90b; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
-  header { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid var(--border); }
-  h1 { margin:0; font-size:1.1rem; } h1 span { color:var(--yellow); }
-  .badge { padding:3px 10px; border-radius:999px; font-size:.75rem; border:1px solid var(--border); color:var(--muted); }
-  .badge.on { color:var(--green); border-color:var(--green); }
-  .wrap { max-width:1100px; margin:0 auto; padding:14px; display:flex; flex-direction:column; gap:14px; }
-  .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
-  .ctl { display:grid; grid-template-columns:2fr 1fr 1fr 1fr; gap:10px; align-items:end; }
-  @media (max-width:700px) { .ctl { grid-template-columns:1fr 1fr; } }
-  label { display:block; color:var(--muted); font-size:.75rem; margin-bottom:3px; }
-  input { width:100%; background:#0d1117; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:9px 10px; font:inherit; }
-  .btn { width:100%; padding:13px; border-radius:8px; border:0; font-weight:800; font-size:1rem; cursor:pointer; margin-top:12px; background:linear-gradient(135deg,#0ecb81,#f0b90b); color:#000; }
-  .btn.stop { background:#f6465d; color:#fff; } .btn:disabled { opacity:.5; }
-  .stats { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:.85rem; color:var(--muted); margin-top:10px; } .stats b { color:var(--text); }
-  .up { color:var(--green); } .dn { color:var(--red); } .mut { color:var(--muted); }
-  table { width:100%; border-collapse:collapse; font-size:.82rem; font-variant-numeric:tabular-nums; } td, th { text-align:right; padding:5px 8px; border-bottom:1px solid rgba(255,255,255,.05); white-space:nowrap; } td:first-child, th:first-child { text-align:left; }
-  h2 { font-size:.72rem; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:12px 0 6px; }
-  .log { height:170px; overflow-y:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:8px; }
-  .log .ok { color:var(--green); } .log .err { color:var(--red); } .log .info { color:var(--muted); }
-  .tbl { overflow-x:auto; }
-  .mb { background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:8px; padding:7px 16px; font-weight:800; cursor:pointer; } .mb.on { color:#000; background:var(--yellow); border-color:var(--yellow); }
-  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:4px; }
-  .gc { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:4px 6px 2px; cursor:pointer; min-width:0; }
-  .gc.sel { border-color:var(--yellow); } .gc.pos { border-color:#3b82f6; }
-  .gc .h { display:flex; justify-content:space-between; font-size:.66rem; gap:2px; } .gc .h b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .gc canvas { width:100%; height:58px; display:block; } @media (min-width:700px) { #grid { grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); } .gc canvas { height:84px; } }
-</style>
-</head>
-<body>
-<header>
-  <h1>Щукін · <span>нейтральний хедж</span></h1>
-  <div style="display:flex;gap:8px"><span class="badge" id="keys">—</span><span class="badge" id="runBadge">СТОП</span></div>
-</header>
-<div class="wrap">
-  <div class="panel">
-    <div id="multRow" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px"><span class="mut" style="font-size:.8rem">Розмір позиції:</span>
-      <button class="mb" data-m="1">1×</button><button class="mb" data-m="2">2×</button><button class="mb" data-m="4">4×</button><span id="multInfo" class="mut" style="font-size:.78rem"></span></div>
-    <div id="modeRow" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px"><span class="mut" style="font-size:.8rem">Напрям входів:</span>
-      <button class="mb md" data-md="both">BUY + SELL</button><button class="mb md" data-md="buy">Тільки BUY</button><button class="mb md" data-md="sell">Тільки SELL</button></div>
-    <button class="btn" id="go">▶ ЗАПУСТИТИ</button>
-    <div class="stats" id="stats"></div>
-  </div>
-
-  <div class="panel" id="gridPanel">
-    <h2 style="margin-top:0">Усі монети з тригерами · <span id="gN">0</span> <span class="mut" style="text-transform:none;letter-spacing:0">— натисніть на картку, щоб відкрити великий графік нижче</span></h2>
-    <div id="grid"></div>
-  </div>
-
-  <div class="panel" id="chartPanel">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-      <div><b id="cSym" style="font-size:1.1rem">—</b> <b id="cPx" style="font-size:1.1rem">—</b> <span id="cCh" class="mut">—</span></div>
-      <div style="display:flex;gap:6px;align-items:center"><span class="note mut" style="font-size:.75rem">свічка</span>
-        <button class="cTf" data-s="1">1с</button><button class="cTf" data-s="5">5с</button><button class="cTf" data-s="15">15с</button>
-        <span id="cLive" class="badge">немає зв'язку</span></div>
-    </div>
-    <div class="stats" id="cStats" style="margin:0 0 6px"></div>
-    <canvas id="cv" style="width:100%;height:62vh;min-height:420px;display:block;background:#0d1117;border:1px solid var(--border);border-radius:8px"></canvas>
-    <div class="mut" id="cLegend" style="font-size:.75rem;margin-top:4px">—</div>
-    <h2>Ордери і позиції</h2><div class="tbl"><table id="cOrd"></table></div>
-  </div>
-
-  <div class="panel"><h2 style="margin-top:0">Лог</h2><div class="log" id="log"></div></div>
+body{margin:0;padding:12px;background:#0f1115;color:#e8e8e8;font:15px/1.4 system-ui,sans-serif;max-width:760px;margin:auto}
+h1{font-size:20px;margin:4px 0}.mut{color:#8b90a0}.up{color:#22c55e}.dn{color:#ef4444}
+.box{background:#171a21;border-radius:12px;padding:12px;margin:10px 0;overflow-x:auto}
+label{display:inline-block;margin:0 8px 8px 0;font-size:13px;color:#8b90a0}input{display:block;width:90px;padding:8px;border-radius:8px;border:1px solid #333;background:#0f1115;color:#fff;font-size:16px}
+button{padding:12px 20px;border:0;border-radius:10px;font-size:16px;color:#fff;margin-right:8px}#start{background:#16a34a}#stop{background:#dc2626}button:disabled{opacity:.4}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;text-align:right;border-bottom:1px solid #242833;white-space:nowrap}td:first-child,th:first-child{text-align:left}
+#log div{font-size:13px;padding:2px 0}
+</style></head><body>
+<h1>Щукин · нейтральні пробої</h1>
+<div id="top" class="mut">…</div>
+<div class="box">
+<label>Монет<input id="coins" inputmode="numeric"></label>
+<label>USDT на позицію<input id="usdt" inputmode="decimal"></label>
+<label>Вхід ±%<input id="entry" inputmode="decimal"></label>
+<label>Тейк %<input id="take" inputmode="decimal"></label>
+<label>Стоп %<input id="stop_" inputmode="decimal"></label>
+<div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
-<style>.cTf{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:6px;padding:3px 10px;cursor:pointer}.cTf.on{color:var(--yellow);border-color:var(--yellow)}</style>
+<div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>BUY ▲</th><th>SELL ▼</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="box" id="log"></div>
 <script>
-"use strict";
-const $ = (id) => document.getElementById(id);
-const esc = (x) => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-var S = null, BUSY = false, DIRTY = false;
-async function act(what) {
-  BUSY = true; $("go").disabled = true;
-  const r = await fetch("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ what }) }).then(r => r.json()).catch(() => ({ error: "немає зв'язку з сервером" }));
-  BUSY = false; DIRTY = false; $("go").disabled = false;
-  if (r.error) alert(r.error); else if (r.text) toast(r.text);
-  await load();
+const $=id=>document.getElementById(id), F={coins:"coins",usdt:"usdt",entry:"entry",take:"take",stop:"stop_"};
+const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+let filled=false;
+async function refresh(){
+  try{
+    const S=await (await fetch("/api/state",{cache:"no-store"})).json(), B=S.bot;
+    if(!filled){for(const k in F)$(F[k]).value=B.cfg[k];filled=true}
+    $("top").innerHTML=`${B.running?'<span class="up">ПРАЦЮЄ</span>':'<span class="dn">СТОП</span>'} · баланс ${S.acc.equity==null?"—":S.acc.equity.toFixed(2)} · результат ${B.stat.realized>=0?"+":""}${B.stat.realized.toFixed(2)} USDT · плюс ${B.stat.wins} / мінус ${B.stat.losses}${B.err||S.acc.err?'<br><span class="dn">'+esc(B.err||S.acc.err)+'</span>':""}`;
+    $("start").disabled=B.running;$("stop").disabled=!B.running;
+    $("rows").innerHTML=B.rows.map(r=>{const p=r.pos[0];return `<tr><td>${esc(r.sym.replace(/USDT$/,""))}</td><td>${r.last}</td><td>${r.up||"—"}</td><td>${r.dn||"—"}</td><td>${r.pos.map(p=>`<span class="${p.side==="Buy"?"up":"dn"}">${p.side==="Buy"?"лонг":"шорт"} ${p.avg}</span><br><span class="mut">тейк ${p.tp} · стоп ${p.sl}</span>`).join("<br>")||"—"}</td><td class="${p&&p.upnl<0?"dn":"up"}">${p?r.pos.reduce((a,x)=>a+x.upnl,0).toFixed(3):""}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">Натисніть СТАРТ</td></tr>';
+    $("log").innerHTML=B.log.slice(0,60).map(l=>`<div class="${l[2]==="err"?"dn":""}"><span class="mut">${new Date(l[0]).toLocaleTimeString()}</span> ${esc(l[1])}</div>`).join("");
+  }catch(e){$("top").textContent="немає зв'язку"}
 }
-function toast(t) { const d = document.createElement("div"); d.textContent = t; d.style.cssText = "position:fixed;right:16px;bottom:16px;background:#12161c;border:1px solid #2b3139;border-radius:8px;padding:10px 14px;z-index:9;max-width:360px"; document.body.appendChild(d); setTimeout(() => d.remove(), 4000); }
-$("go").onclick = () => {
-  if (S && S.bot.running) return act("stop");
-  const c = S && S.bot.cfg || {}, B2 = S && S.bot || {};
-  if (confirm(`Запустити авто-торгівлю РЕАЛЬНИМИ ордерами?\nМонету бот обере сам (найрухливіша) · лонг і шорт одночасно · розумний крок/тейк за волатильністю (зараз ≈${B2.step}%) · залог ≈${c.usdt} USDT на ногу × плече ${c.lev}`)) act("start");
-};
-document.querySelectorAll(".mb:not(.md)").forEach(b => { b.onclick = async () => {
-  const m = +b.dataset.m, cur = S && S.bot ? +S.bot.mult || 1 : 1; if (m === cur) return;
-  if (m > cur && !confirm(`Збільшити розмір позиції до ×${m}?\nСтеля на монету стане ~${((S && S.bot && S.bot.posCap) || 0) / cur * m} USDT номіналу, ризик теж у ${m / cur} раза більший. Діє для нових входів і добирів.`)) return;
-  const r = await fetch("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ what: "mult", mult: m }) }).then(r => r.json()).catch(() => ({ error: "немає зв'язку з сервером" }));
-  if (r.error) alert(r.error); else if (r.text) toast(r.text); await load();
-}; });
-document.querySelectorAll(".md").forEach(b => { b.onclick = async () => {
-  const md = b.dataset.md, cur = S && S.bot ? S.bot.mode || "both" : "both"; if (md === cur) return;
-  const r = await fetch("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ what: "mode", mode: md }) }).then(r => r.json()).catch(() => ({ error: "немає зв'язку з сервером" }));
-  if (r.error) alert(r.error); else if (r.text) toast(r.text); await load();
-}; });
-function setH(el, h) { if (!el || el._h === h) return; const t = el.scrollTop, l = el.scrollLeft; el.innerHTML = h; el._h = h; el.scrollTop = t; el.scrollLeft = l; }   // оновлюю лише при зміні вмісту і зберігаю позицію скролу
-function render() {
-  if (!S) return; const B = S.bot, c = B.cfg;
-  document.querySelectorAll(".mb:not(.md)").forEach(b => b.classList.toggle("on", +b.dataset.m === (+B.mult || 1))); document.querySelectorAll(".md").forEach(b => b.classList.toggle("on", b.dataset.md === (B.mode || "both"))); if ($("multInfo")) $("multInfo").textContent = "стеля ~" + (B.posCap || "—") + " USDT номіналу на монету";
-  $("keys").textContent = S.keys ? "ключі Bybit ✓" : "немає ключів"; $("keys").className = "badge" + (S.keys ? " on" : "");
-  $("runBadge").textContent = B.running ? "ПРАЦЮЄ 24/7" : "СТОП"; $("runBadge").className = "badge" + (B.running ? " on" : "");
-  $("go").textContent = B.running ? "■ ЗУПИНИТИ" : "▶ ЗАПУСТИТИ"; $("go").className = "btn" + (B.running ? " stop" : "");
-  const P = B.pnl, m = (v) => (v >= 0 ? "+" : "") + (+v || 0).toFixed(2), cl = (v) => v > 0 ? "up" : v < 0 ? "dn" : "";
-  setH($("stats"), `<span>монета <b>${esc((c.sym || "авто").replace(/USDT$/, ""))}</b></span><span>баланс <b>${S.acc.equity != null ? (+S.acc.equity).toFixed(2) : "—"}</b> USDT</span><span>зароблено <b class="${cl(P.realized)}">${m(P.realized)}</b></span><span>відкриті <b class="${cl(P.unreal)}">${m(P.unreal)}</b></span><span>разом <b class="${cl(P.total)}">${m(P.total)}</b></span><span>тейків <b>${P.closed}</b></span>` + (B.err ? `<span class="dn">${esc(B.err)}</span>` : ""));
-  setH($("log"), B.log.map(([t, m2, k]) => `<div class="${esc(k)}">[${new Date(t).toLocaleTimeString("uk-UA")}] ${esc(m2)}</div>`).join(""));
+async function act(what){
+  const cfg={};for(const k in F)cfg[k]=$(F[k]).value.replace(",",".");
+  const r=await (await fetch("/api/act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({what,cfg})})).json();
+  if(r.error)alert(r.error);filled=false;refresh();
 }
-async function load() { try { S = await fetch("/api/state", { cache: "no-store" }).then(r => r.json()); window.S = S; render(); } catch (e) { /* наступного разу */ } }
-load(); setInterval(load, 2000);
-</script>
-<script>
-
-"use strict";
-// ===== секундный график + стакан + лента (Bybit public WS напрямую из браузера) =====
-(function () {
-  const $ = (id) => document.getElementById(id);
-  const fx = (v, d) => v == null || !Number.isFinite(+v) ? "—" : (+v).toFixed(d == null ? 6 : d).replace(/\.?0+$/, "");
-  const cv = $("cv"), ctx = cv.getContext("2d");
-  let sym = "", ws = null, tf = 1, TR = [], C = [], BOOK = { b: new Map(), a: new Map() }, T = {}, tick = 0, alive = 0, hb = 0;
-  const WIN = 140;   // свечей на экране
-  document.querySelectorAll(".cTf").forEach(b => { b.onclick = () => { tf = +b.dataset.s; rebuild(); mark(); }; });
-  const mark = () => document.querySelectorAll(".cTf").forEach(b => b.classList.toggle("on", +b.dataset.s === tf)); mark();
-
-  function addTrade(ts, px, qty, side) {
-    TR.push({ ts, px, qty, side }); if (TR.length > 6000) TR.splice(0, TR.length - 6000);
-    feed(ts, px, qty);
-  }
-  function feed(ts, px, qty) {
-    const k = Math.floor(ts / 1000 / tf) * tf, c = C[C.length - 1];
-    if (c && c.t === k) { c.h = Math.max(c.h, px); c.l = Math.min(c.l, px); c.c = px; c.v += qty; }
-    else C.push({ t: k, o: px, h: px, l: px, c: px, v: qty });
-    if (C.length > 600) C.shift();
-  }
-  function rebuild() { C = []; for (const x of TR) feed(x.ts, x.px, x.qty); draw(); }
-
-  async function connect(s) {
-    sym = s; TR = []; C = []; BOOK = { b: new Map(), a: new Map() }; T = {}; $("cSym").textContent = s.replace(/USDT$/, "") + "/USDT";
-    if (ws) { try { ws.onclose = null; ws.close(); } catch (e) {} }
-    try {   // история сделок, чтобы график не был пустым
-      const r = await fetch("https://api.bybit.com/v5/market/recent-trade?category=linear&limit=1000&symbol=" + s).then(r => r.json());
-      const l = (r.result && r.result.list || []).map(x => ({ ts: +x.time, px: +x.price, qty: +x.size, side: x.side })).sort((a, b) => a.ts - b.ts);
-      for (const x of l) addTrade(x.ts, x.px, x.qty, x.side);
-    } catch (e) {}
-    ws = new WebSocket("wss://stream.bybit.com/v5/public/linear");
-    ws.onopen = () => ws.send(JSON.stringify({ op: "subscribe", args: ["publicTrade." + s, "tickers." + s, "orderbook.50." + s] }));
-    ws.onmessage = (m) => {
-      alive = Date.now(); let d; try { d = JSON.parse(m.data); } catch (e) { return; }
-      if (!d.topic) return;
-      if (d.topic.startsWith("publicTrade")) { for (const x of d.data) addTrade(+x.T, +x.p, +x.v, x.S); }
-      else if (d.topic.startsWith("tickers")) { Object.assign(T, d.data); }
-      else if (d.topic.startsWith("orderbook")) {
-        if (d.type === "snapshot") { BOOK.b.clear(); BOOK.a.clear(); }
-        for (const [p, q] of d.data.b) { if (+q === 0) BOOK.b.delete(p); else BOOK.b.set(p, +q); }
-        for (const [p, q] of d.data.a) { if (+q === 0) BOOK.a.delete(p); else BOOK.a.set(p, +q); }
-      }
-    };
-    ws.onclose = () => { if (sym === s) setTimeout(() => connect(s), 2000); };
-    clearInterval(hb); hb = setInterval(() => { try { ws.send(JSON.stringify({ op: "ping" })); } catch (e) {} }, 20000);
-  }
-
-  function lines() {   // мои лимитки/уровни из состояния бота
-    const out = [], S = window.S; if (!S || !S.bot) return out;
-    const r = S.bot.rows.find(x => x.sym === sym); if (!r) return out;
-    if (r.up) out.push({ p: r.up, c: "#0ecb81", d: [5, 4], n: "BUY заявка" });
-    if (r.dn) out.push({ p: r.dn, c: "#f6465d", d: [5, 4], n: "SELL заявка" });
-    for (const p of r.pos) {
-      const L = p.side === "Buy", dir = L ? 1 : -1;
-      out.push({ p: p.avg, c: "#f0b90b", d: [], n: (L ? "LONG" : "SHORT") + " вход" });
-      if (p.exit) out.push({ p: p.exit, c: "#a855f7", d: [], n: "ВЫХОД лимит", w: 2 });
-      else { out.push({ p: p.avg * (1 + dir * 0.003), c: "#a855f7", d: [2, 4], n: "микро-тейк" }); if (p.lock) out.push({ p: p.lock, c: "#848e9c", d: [2, 4], n: "мин. выход" }); }
-      if (p.trail) out.push({ p: p.trail, c: "#2dd4bf", d: [], n: "трейлинг" });
-    }
-    return out;
-  }
-  function draw() {
-    const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
-    if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-    const vis = C.slice(-WIN); if (!vis.length) { ctx.fillStyle = "#848e9c"; ctx.fillText("жду сделки…", 12, 20); return; }
-    const last = vis[vis.length - 1].c, ls = lines();
-    let lo = Math.min(...vis.map(c => c.l)), hi = Math.max(...vis.map(c => c.h));
-    for (const l of ls) if (Math.abs(l.p / last - 1) < 0.006) { lo = Math.min(lo, l.p); hi = Math.max(hi, l.p); }
-    const pad = (hi - lo) * 0.06 || last * 0.0005; lo -= pad; hi += pad;
-    const PR = 74, VH = 54, ch = H - VH - 16, cw = W - PR, step = cw / WIN, y = (p) => 8 + (hi - p) / (hi - lo) * (ch - 8);
-    ctx.font = "11px ui-monospace,Menlo,monospace"; ctx.textBaseline = "middle";
-    ctx.strokeStyle = "rgba(255,255,255,.06)"; ctx.fillStyle = "#848e9c"; ctx.lineWidth = 1;
-    for (let i = 0; i <= 5; i++) { const p = lo + (hi - lo) * i / 5, yy = y(p); ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(cw, yy); ctx.stroke(); ctx.fillText(fx(p, 6), cw + 6, yy); }
-    const vmax = Math.max(...vis.map(c => c.v)) || 1, x0 = cw - vis.length * step;
-    vis.forEach((c, i) => {
-      const x = x0 + i * step + step / 2, up = c.c >= c.o, col = up ? "#0ecb81" : "#f6465d";
-      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l)); ctx.stroke();
-      const t = y(Math.max(c.o, c.c)), b = y(Math.min(c.o, c.c)); ctx.fillRect(x - step * 0.35, t, step * 0.7, Math.max(1, b - t));
-      ctx.globalAlpha = .45; const vh = c.v / vmax * (VH - 6); ctx.fillRect(x - step * 0.35, H - 14 - vh, step * 0.7, vh); ctx.globalAlpha = 1;
-      if (i % 15 === 0) { ctx.fillStyle = "#848e9c"; ctx.fillText(new Date(c.t * 1000).toLocaleTimeString("ru-RU"), Math.max(0, x - 22), H - 5); }
-    });
-    for (const l of ls) {   // мои ордера — линии с ценником справа
-      const inRange = l.p >= lo && l.p <= hi, yy = y(Math.min(hi, Math.max(lo, l.p)));
-      ctx.strokeStyle = l.c; ctx.lineWidth = l.w || 1; ctx.setLineDash(l.d); ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(cw, yy); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
-      ctx.fillStyle = l.c; ctx.fillRect(cw, yy - 8, PR, 16); ctx.fillStyle = "#000"; ctx.fillText((inRange ? "" : (l.p > hi ? "↑" : "↓")) + fx(l.p, 6), cw + 4, yy);
-      ctx.fillStyle = l.c; ctx.fillText(l.n, 6, yy - 8);
-    }
-    const yl = y(last), upc = vis[vis.length - 1].c >= vis[vis.length - 1].o; ctx.strokeStyle = "#eaecef"; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(0, yl); ctx.lineTo(cw, yl); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = upc ? "#0ecb81" : "#f6465d"; ctx.fillRect(cw, yl - 8, PR, 16); ctx.fillStyle = "#000"; ctx.fillText(fx(last, 6), cw + 4, yl);
-    setH($("cLegend"), '<span style="color:#0ecb81">▬ BUY заявка</span> · <span style="color:#f6465d">▬ SELL заявка</span> · <span style="color:#f0b90b">▬ вход</span> · <span style="color:#a855f7">▬ лимит выхода / микро-тейк</span> · <span style="color:#2dd4bf">▬ трейлинг</span> · свеча ' + tf + ' с, объём внизу');
-  }
-  function panels() {
-    const S = window.S, last = C.length ? C[C.length - 1].c : null;
-    $("cPx").textContent = fx(T.lastPrice || last, 8);
-    const ch = T.price24hPcnt != null ? +T.price24hPcnt * 100 : null;
-    $("cCh").textContent = ch == null ? "" : (ch >= 0 ? "+" : "") + ch.toFixed(2) + "% 24ч"; $("cCh").className = ch == null ? "mut" : ch >= 0 ? "up" : "dn";
-    const bid = T.bid1Price || [...BOOK.b.keys()].sort((a, b) => b - a)[0], ask = T.ask1Price || [...BOOK.a.keys()].sort((a, b) => a - b)[0];
-    const sp = bid && ask ? (ask / bid - 1) * 100 : null;
-    if ($("cStats")) setH($("cStats"), `<span>макс 24ч <b>${fx(T.highPrice24h)}</b></span><span>мин 24ч <b>${fx(T.lowPrice24h)}</b></span><span>оборот <b>${T.turnover24h ? (T.turnover24h / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
-      + `<span>фандинг <b>${T.fundingRate != null && T.fundingRate !== "" ? (T.fundingRate * 100).toFixed(4) + "%" : "—"}</b></span><span>OI <b>${T.openInterestValue ? (T.openInterestValue / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
-      + `<span>mark <b>${fx(T.markPrice)}</b></span><span>спред <b>${sp == null ? "—" : sp.toFixed(3) + "%"}</b></span>`);
-    if ($("cTape")) setH($("cTape"), TR.slice(-40).reverse().map(x => `<tr><td class="mut">${new Date(x.ts).toLocaleTimeString("ru-RU")}</td><td class="${x.side === "Buy" ? "up" : "dn"}">${x.px}</td><td>${x.qty}</td></tr>`).join(""));
-    const r = S && S.bot && S.bot.rows.find(x => x.sym === sym), o = [];
-    if (r) {
-      if (r.up) o.push(`<tr><td class="up">BUY заявка (триггер)</td><td>${fx(r.up)}</td><td class="mut">${last ? ((r.up / last - 1) * 100).toFixed(2) + "%" : ""}</td></tr>`);
-      if (r.dn) o.push(`<tr><td class="dn">SELL заявка (триггер)</td><td>${fx(r.dn)}</td><td class="mut">${last ? ((r.dn / last - 1) * 100).toFixed(2) + "%" : ""}</td></tr>`);
-      for (const p of r.pos) {
-        const L = p.side === "Buy", d = L ? 1 : -1;
-        o.push(`<tr><td class="${L ? "up" : "dn"}"><b>${L ? "LONG" : "SHORT"}</b> ${p.size}</td><td>вход ${fx(p.avg)}</td><td class="${p.upnl >= 0 ? "up" : "dn"}">${p.upnl >= 0 ? "+" : ""}${(+p.upnl).toFixed(3)} $</td></tr>`);
-        o.push(`<tr><td style="color:#a855f7">${p.exit ? "Лимит ВЫХОДА" : "Микро-тейк (цель)"}</td><td>${fx(p.exit || p.avg * (1 + d * 0.003))}</td><td class="mut">${last ? ((((p.exit || p.avg * (1 + d * 0.003)) / last - 1) * 100) * d).toFixed(2) + "% до цели" : ""}</td></tr>`);
-        if (p.lock) o.push(`<tr><td class="mut">Мин. выход (плюс)</td><td>${fx(p.lock)}</td><td></td></tr>`);
-      }
-    }
-    setH($("cOrd"), o.length ? o.join("") : '<tr><td class="mut">нет активных ордеров по этой монете</td></tr>');
-    const on = Date.now() - alive < 5000; $("cLive").textContent = on ? "LIVE · WS" : "нет связи"; $("cLive").className = "badge" + (on ? " on" : "");
-  }
-  function pickSym() {
-    const S = window.S; if (!S || !S.bot) return "";
-    return window.PICKSYM || (S.bot.cfg && S.bot.cfg.pickSym) || (S.bot.rows[0] && S.bot.rows[0].sym) || (S.bot.cand[0] && S.bot.cand[0].sym) || "";
-  }
-  setInterval(() => { const s = pickSym(); if (s && s !== sym) connect(s); }, 1500);
-  setInterval(() => { draw(); panels(); }, 500);
-})();
-</script>
-<script>
-"use strict";
-// ===== сітка міні-графіків: усі монети бота на одному екрані (1-хв свічки з Bybit напряму з браузера + мої тригери/позиції) =====
-(function () {
-  const $ = (id) => document.getElementById(id), grid = $("grid"), CARDS = {}, K = {}, T0 = {};
-  const fx = (v) => v == null || !Number.isFinite(+v) ? "—" : (+v).toPrecision(5).replace(/\.?0+$/, "");
-  const short = (s) => s.replace(/USDT$/, "");
-  async function loadK(sym) {
-    try {
-      const r = await fetch("https://api.bybit.com/v5/market/kline?category=linear&interval=1&limit=60&symbol=" + sym).then(r => r.json());
-      const l = (r.result && r.result.list || []).map(a => ({ o: +a[1], h: +a[2], l: +a[3], c: +a[4] })).reverse();
-      if (l.length) K[sym] = l;
-    } catch (e) { /* наступного разу */ }
-  }
-  let rr = 0;
-  setInterval(async () => {   // по 8 монет кожні 2 с — всі ~50 оновлюються за ~12 с
-    const S = window.S; if (!S || !S.bot) return; const syms = S.bot.rows.map(r => r.sym); if (!syms.length) return;
-    const batch = []; for (let k = 0; k < 8; k++) batch.push(syms[(rr + k) % syms.length]); rr = (rr + 8) % syms.length;
-    await Promise.all([...new Set(batch)].map(loadK));
-  }, 2000);
-  function ensure(r) {
-    if (CARDS[r.sym]) return CARDS[r.sym];
-    const d = document.createElement("div"); d.className = "gc"; d.innerHTML = '<div class="h"><b></b><span class="p"></span></div><canvas></canvas>';
-    d.onclick = () => { window.PICKSYM = r.sym; const c = $("chartPanel"); if (c) c.scrollIntoView({ behavior: "smooth" }); };
-    grid.appendChild(d); return (CARDS[r.sym] = { el: d, cv: d.querySelector("canvas"), b: d.querySelector("b"), p: d.querySelector(".p") });
-  }
-  function drawCard(r, card) {
-    const cv = card.cv, ctx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
-    if (!W || !H) return; if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-    const c = (K[r.sym] || []).slice(-48); if (c.length < 2) { ctx.fillStyle = "#848e9c"; ctx.font = "10px sans-serif"; ctx.fillText("…", 6, 14); return; }
-    const last = r.last || c[c.length - 1].c, lines = [];
-    if (r.up) lines.push([r.up, "#0ecb81", [3, 3]]); if (r.dn) lines.push([r.dn, "#f6465d", [3, 3]]);
-    for (const p of r.pos || []) { lines.push([p.avg, "#f0b90b", []]); if (p.exit && p.exit / last < 1.05 && p.exit / last > 0.95) lines.push([p.exit, "#a855f7", []]); }
-    let lo = Math.min(...c.map(x => x.l)), hi = Math.max(...c.map(x => x.h));
-    for (const l of lines) if (Math.abs(l[0] / last - 1) < 0.02) { lo = Math.min(lo, l[0]); hi = Math.max(hi, l[0]); }
-    const pad = (hi - lo) * 0.05 || last * 0.001; lo -= pad; hi += pad;
-    const y = (p) => 2 + (hi - p) / (hi - lo) * (H - 4), step = W / 48, x0 = W - c.length * step;
-    c.forEach((k, i) => { const x = x0 + i * step + step / 2, up = k.c >= k.o, col = up ? "#0ecb81" : "#f6465d"; ctx.strokeStyle = col; ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y(k.h)); ctx.lineTo(x, y(k.l)); ctx.stroke(); const t = y(Math.max(k.o, k.c)); ctx.fillRect(x - step * 0.3, t, step * 0.6, Math.max(1, y(Math.min(k.o, k.c)) - t)); });
-    for (const l of lines) { if (l[0] < lo || l[0] > hi) continue; ctx.strokeStyle = l[1]; ctx.setLineDash(l[2]); ctx.beginPath(); ctx.moveTo(0, y(l[0])); ctx.lineTo(W, y(l[0])); ctx.stroke(); ctx.setLineDash([]); }
-  }
-  let ORDER = "";
-  function setT(el, t) { if (el.textContent !== t) el.textContent = t; }
-  function render() {
-    // стабільний порядок (за назвою) — картки не стрибають; DOM переставляю лише коли склад монет змінився; малюю лише змінені картки
-    const S = window.S; if (!S || !S.bot) return; const rows = S.bot.rows.slice().sort((a, b) => a.sym.localeCompare(b.sym));
-    setT($("gN"), String(rows.length));
-    const keep = new Set(rows.map(r => r.sym)); for (const k of Object.keys(CARDS)) if (!keep.has(k)) { CARDS[k].el.remove(); delete CARDS[k]; }
-    const ord = rows.map(r => r.sym).join(",");
-    for (const r of rows) {
-      const card = ensure(r), pn = (r.pos || []).reduce((a, p) => a + (+p.upnl || 0), 0), kk = K[r.sym] || [], kl = kk[kk.length - 1];
-      setT(card.b, short(r.sym) + " " + fx(r.last)); setT(card.p, r.pos && r.pos.length ? (pn >= 0 ? "+" : "") + pn.toFixed(2) + "$" : ""); const pc = "p " + (pn >= 0 ? "up" : "dn"); if (card.p.className !== pc) card.p.className = pc;
-      card.el.classList.toggle("pos", !!(r.pos && r.pos.length)); card.el.classList.toggle("sel", window.PICKSYM === r.sym);
-      const sig = [r.last, r.up, r.dn, (r.pos || []).map(p => p.avg + "/" + p.exit).join(";"), kk.length, kl ? kl.c + "/" + kl.h + "/" + kl.l : "", card.cv.clientWidth, card.cv.clientHeight].join("|");
-      if (card.sig !== sig) { card.sig = sig; drawCard(r, card); }
-    }
-    if (ord !== ORDER) { ORDER = ord; const fr = document.createDocumentFragment(); for (const r of rows) fr.appendChild(CARDS[r.sym].el); grid.appendChild(fr); }
-  }
-  setInterval(render, 1000);
-})();
-</script>
-</body>
-</html>
+$("start").onclick=()=>act("start");$("stop").onclick=()=>act("stop");
+refresh();setInterval(refresh,3000);
+</script></body></html>

@@ -173,6 +173,8 @@ function create(host) {
       const tk = await bx("/v5/market/tickers", { query: { category: "linear" } });
       const last = {}, bid = {}, ask = {}; for (const x of tk.list || []) if (syms.includes(x.symbol)) { last[x.symbol] = +x.lastPrice; bid[x.symbol] = +x.bid1Price; ask[x.symbol] = +x.ask1Price; }
       const pr = await priv("GET", "/v5/position/list", { category: "linear", settleCoin: "USDT", limit: 200 });
+      const fetchAll = async (filter) => { const out = []; let cursor; for (let pg = 0; pg < 10; pg++) { const r = await priv("GET", "/v5/order/realtime", Object.assign({ category: "linear", settleCoin: "USDT", limit: 50, cursor }, filter ? { orderFilter: filter } : {})); out.push(...(r.list || [])); cursor = r.nextPageCursor; if (!cursor) break; } return out; };
+      const allOd = await fetchAll(), allSo = await fetchAll("StopOrder");   // усі заявки двома запитами (а не по монеті) — щоб не впертись у ліміти Bybit на 50 монетах
       const rows = [], busyNow = {};
       if (EQ > 0) {   // запобіжник на весь рахунок: сума відкритих мінусів усіх ніг > MAXDD % балансу — нові ноги на паузу
         const dd = -(pr.list || []).filter(p => +p.size > 0 && syms.includes(p.symbol)).reduce((a, p) => a + (+p.unrealisedPnl < 0 ? +p.unrealisedPnl : 0), 0) / EQ * 100;
@@ -184,7 +186,7 @@ function create(host) {
         const i = await inst(sym), mine = SYMS().includes(sym);
         const legs = { Buy: null, Sell: null };
         for (const p of pr.list || []) if (p.symbol === sym && +p.size > 0) legs[p.side] = { size: +p.size, avg: +p.avgPrice, upnl: +p.unrealisedPnl || 0, idx: +p.positionIdx || 0 };
-        const od = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sym, limit: 50 })).list || [];
+        const od = allOd.filter(o => o.symbol === sym);
         const entries = { Buy: [], Sell: [] }, exits = { Buy: [], Sell: [] };   // exits[S] — виходи ноги S
         for (const o of od) {
           if (!/^an_/.test(o.orderLinkId || "")) continue;
@@ -192,7 +194,7 @@ function create(host) {
           else if (!(+o.triggerPrice > 0)) entries[o.side].push(o);
         }
         const trigs = { Buy: [], Sell: [] };
-        if (mine) { const so = (await priv("GET", "/v5/order/realtime", { category: "linear", symbol: sym, orderFilter: "StopOrder", limit: 50 })).list || []; for (const o of so) if (/^an_t/.test(o.orderLinkId || "") && !o.reduceOnly) trigs[o.side].push(o); }
+        if (mine) { const so = allSo.filter(o => o.symbol === sym); for (const o of so) if (/^an_t/.test(o.orderLinkId || "") && !o.reduceOnly) trigs[o.side].push(o); }
         if (mine || legs.Buy || legs.Sell) HELD.add(sym);
         const step = await smartStep(sym);
         const prev = c.prev; c.prev = { Buy: !!legs.Buy, Sell: !!legs.Sell };

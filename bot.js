@@ -1,5 +1,5 @@
 // ПРОСТИЙ НЕЙТРАЛЬНИЙ ПРОБІЙНИЙ БОТ (Bybit USDT-перпетуали).
-// На кожній монеті два умовні ордери: BUY вище ціни і SELL нижче. Спрацював один — другий знімається.
+// Відскок: на кожній монеті лімітка BUY під мінімумом і SELL над максимумом. Виконалась одна — другу знімаю.
 // Позиція: тейк reduce-only лімітом, стоп-лосс на біржі (ринковий). Закрилась — тригери ставляться знову.
 // Жодних доборів, фільтрів, хеджів і розвантажень.
 "use strict";
@@ -21,6 +21,9 @@ function create(host) {
   const LEV = +process.env.LEVERAGE || 5, MIN_TURN = (+process.env.MIN_TURN_M || 15) * 1e6, TICK_MS = +process.env.TICK_MS || 3000;
   const CFG = Object.assign({}, DEF, lsGet("br.cfg", {}));
   let running = !!lsGet("br.run", false), coins = lsGet("br.coins", []), pickedAt = 0, busy = false, cleaned = false;
+  if (!lsGet("br.fade", false)) {   // разово при переході на відскок: чекаю нового СТАРТ
+    running = false; lsSet("br.run", false); CFG.take = 1.5; CFG.stop = 1; lsSet("br.cfg", CFG); lsSet("br.fade", true);
+  }
   const OPEN = lsGet("br.open", {});   // "SYM|Buy" -> { at }
   const ST = Object.assign({ realized: 0, wins: 0, losses: 0 }, lsGet("br.st2", {}));
   ST.seen = ST.seen || [];
@@ -96,28 +99,24 @@ function create(host) {
     coins = next; pickedAt = now(); save();
   }
 
-  // тригери стоять на пробої: BUY над максимумом, SELL під мінімумом за останні CFG.look хвилин
+  // ВІДСКОК (навпаки до пробою): лімітка на купівлю під мінімумом, на продаж над максимумом за останні CFG.look хвилин
   async function arm(sym, last, side, mineOrders) {
-    const up = side === "Buy", d = up ? 1 : -1, i = await inst(sym);
+    const buy = side === "Buy", d = buy ? 1 : -1, i = await inst(sym);
     const list = mineOrders.filter(o => o.side === side && !o.reduceOnly && RE_E.test(o.orderLinkId || ""));
     for (const o of list.slice(1)) await cancel(sym, o.orderId);
-    const cur = list[0];
-    if (cur && (!(+cur.triggerPrice > 0) || cur.orderStatus === "New" || cur.orderStatus === "PartiallyFilled")) {   // тригер спрацював, а ліміт не виконався
-      if (now() - +cur.updatedTime > 30000) await cancel(sym, cur.orderId);
-      return null;
-    }
-    const lv = await levels(sym); if (!lv) return cur ? cur.triggerPrice : null;
-    const trig = rnd(up ? lv.hh + +i.tick : lv.ll - +i.tick, i.tick, up);
-    if (up ? +trig <= last : +trig >= last) return cur ? cur.triggerPrice : null;
-    const price = rnd(+trig * (1 + d * SLIP / 100), i.tick, up);
-    const sl = rnd(+trig * (1 - d * CFG.stop / 100), i.tick, up);
+    let cur = list[0];
+    if (cur && +cur.triggerPrice > 0) { await cancel(sym, cur.orderId); cur = null; }   // тригер старої логіки
+    const lv = await levels(sym); if (!lv) return cur ? cur.price : null;
+    const price = rnd(buy ? lv.ll - +i.tick : lv.hh + +i.tick, i.tick, !buy);
+    if (buy ? +price >= last : +price <= last) return cur ? cur.price : null;
+    const sl = rnd(+price * (1 - d * CFG.stop / 100), i.tick, !buy);
     if (!cur) {
       await prepare(sym);
-      await post("/v5/order/create", { category: "linear", symbol: sym, side, orderType: "Limit", qty: qtyFor(i, +trig), price, timeInForce: "GTC", triggerPrice: trig, triggerDirection: up ? 1 : 2, triggerBy: "LastPrice", positionIdx: idx(sym, side), stopLoss: sl, slTriggerBy: "LastPrice", orderLinkId: TAG + "_e" + now() + Math.floor(Math.random() * 1e4) });
-      return trig;
+      await post("/v5/order/create", { category: "linear", symbol: sym, side, orderType: "Limit", qty: qtyFor(i, +price), price, timeInForce: "PostOnly", positionIdx: idx(sym, side), stopLoss: sl, slTriggerBy: "LastPrice", orderLinkId: TAG + "_e" + now() + Math.floor(Math.random() * 1e4) });
+      return price;
     }
-    if (Math.abs(+cur.triggerPrice - +trig) > +trig * 0.001) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: cur.orderId, triggerPrice: trig, price, stopLoss: sl }); return trig; } catch (e) { /* спрацював */ } }
-    return cur.triggerPrice;
+    if (Math.abs(+cur.price - +price) > +price * 0.001) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: cur.orderId, price, stopLoss: sl }); return price; } catch (e) { /* виконався */ } }
+    return cur.price;
   }
 
   // супровід позиції: стоп на біржі + тейк лімітом
@@ -217,13 +216,13 @@ function create(host) {
     if (!keys()) return "Немає BYBIT_API_KEY / BYBIT_API_SECRET";
     if (cfg) setCfg(cfg);
     running = true; lsSet("br.run", true); pickedAt = 0;
-    log(`СТАРТ: ${CFG.coins} монет · ${CFG.usdt} USDT на позицію · пробій за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}%`, "ok");
+    log(`СТАРТ: ${CFG.coins} монет · ${CFG.usdt} USDT на позицію · відскок від рівнів за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}%`, "ok");
     tick().catch(() => {});
     return "Запущено";
   }
   async function stop() {
     running = false; lsSet("br.run", false);
-    log("СТОП: тригери знімаю. Відкриті позиції лишаються з тейком і стопом.", "ok");
+    log("СТОП: заявки входу знімаю. Відкриті позиції лишаються з тейком і стопом.", "ok");
     tick().catch(() => {});
     return "Зупинено";
   }

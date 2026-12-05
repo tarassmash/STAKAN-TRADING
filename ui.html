@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Щукин · пробої</title>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Щукин · відскок</title>
 <style>
 body{margin:0;padding:12px;background:#0f1115;color:#e8e8e8;font:15px/1.4 system-ui,sans-serif;max-width:760px;margin:auto}
 h1{font-size:20px;margin:4px 0}.mut{color:#8b90a0}.up{color:#22c55e}.dn{color:#ef4444}
@@ -9,17 +9,17 @@ button{padding:12px 20px;border:0;border-radius:10px;font-size:16px;color:#fff;m
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;text-align:right;border-bottom:1px solid #242833;white-space:nowrap}td:first-child,th:first-child{text-align:left}
 #log div{font-size:13px;padding:2px 0}
 </style></head><body>
-<h1>Щукин · нейтральні пробої</h1>
+<h1>Щукин · нейтральний відскок</h1>
 <div id="top" class="mut">…</div>
 <div class="box">
 <label>Монет<input id="coins" inputmode="numeric"></label>
 <label>USDT на позицію<input id="usdt" inputmode="decimal"></label>
-<label>Пробій за, хв<input id="look" inputmode="numeric"></label>
+<label>Рівні за, хв<input id="look" inputmode="numeric"></label>
 <label>Тейк %<input id="take" inputmode="decimal"></label>
 <label>Стоп %<input id="stop_" inputmode="decimal"></label>
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
-<div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>BUY ▲</th><th>SELL ▼</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Купити ▼</th><th>Продати ▲</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="box" id="log"></div>
 <script>
 const $=id=>document.getElementById(id), F={coins:"coins",usdt:"usdt",look:"look",take:"take",stop:"stop_"};

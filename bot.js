@@ -250,7 +250,7 @@ function create(host) {
             for (let k = 1; k < exH.length; k++) await cancel(sym, exH[k].orderId);
             if (hq) {
               const ph = rnd(leg.avg * (1 + d * HALF_PCT / 100), i.tick, L ? "up" : "down");
-              if (!exH.length) { try { await post("/v5/order/create", { category: "linear", symbol: sym, side: L ? "Sell" : "Buy", orderType: "Limit", qty: String(hq), price: ph, timeInForce: "GTC", reduceOnly: true, positionIdx: leg.idx, orderLinkId: "an_h" + now() + Math.floor(Math.random() * 1e4) }); HP[key] = true; } catch (e) { errLog(c, "h" + S, `${short(sym)}: половинний тейк @ ${ph}: ${e.message}`); hq = 0; } }
+              if (!exH.length) { try { await post("/v5/order/create", { category: "linear", symbol: sym, side: L ? "Sell" : "Buy", orderType: "Limit", qty: String(hq), price: ph, timeInForce: "GTC", reduceOnly: true, positionIdx: leg.idx, orderLinkId: "an_h" + now() + Math.floor(Math.random() * 1e4) }); HP[key] = true; } catch (e) { errLog(c, "h" + S, `${short(sym)}: половинний тейк @ ${ph}: ${e.message}`); hq = 0; HD[key] = true; } }
               else if (Math.abs(+exH[0].price - +ph) >= +i.tick / 2) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: exH[0].orderId, price: ph }); } catch (e) { /* виконалась */ } }
             }
             const tq = +rnd(Math.max(0, leg.size - hq), i.step, "down") || leg.size;   // решта (якщо половина виконалась — leg.size вже менший)

@@ -9,7 +9,7 @@
 
 // ГОТОВІ ПАРАМЕТРИ (змінюються тільки змінними на Railway): крок і тейк 1 %, плече 3, залог на ногу = 10 % балансу, монета — найрухливіша зі списку.
 const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 5, ANCHOR = +process.env.ANCHOR_PCT || 1, FOLLOW = +process.env.ANCHOR_FOLLOW_PCT || 0.15, ESLIP = +process.env.ENTRY_SLIP_PCT || 0.1, TAKE_FAR = +process.env.TAKE_FAR_PCT || 3, ADD_PCT = +process.env.ADD_PCT || 1, REC_PCT = +process.env.RECOVER_TAKE_PCT || 0.25, ARM = +process.env.BE_ARM_PCT || 0.3, TRAIL_R = +process.env.TRAIL_RATIO || 0.25, MIN_PLUS = +process.env.MIN_PLUS_PCT || 0.15, MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
-const STEP = +process.env.STEP_PCT || 0.5, LEV = +process.env.LEVERAGE || 3, USDT_PCT = +process.env.USDT_PCT || 10, MIN_TURN = (+process.env.MIN_TURN_M || 30) * 1e6, REPICK_MIN = +process.env.REPICK_MIN || 15;
+const STEP = +process.env.STEP_PCT || 0.5, LEV = +process.env.LEVERAGE || 3, USDT_PCT = +process.env.USDT_PCT || 10, MIN_TURN = (+process.env.MIN_TURN_M || 15) * 1e6, REPICK_MIN = +process.env.REPICK_MIN || 15;
 const DEF = { sym: "", step: STEP, usdt: 5, lev: LEV };
 const SLIP = 0.2;   // лімітна ціна входу не далі 0.2 % за тригером
 
@@ -101,7 +101,7 @@ function create(host) {
     try { const w = await priv("GET", "/v5/account/wallet-balance", { accountType: "UNIFIED" }); const a = (w.list || [])[0] || {}; EQ = +a.totalEquity || EQ; if (EQ > 0) CFG.usdt = legUsdt(); } catch (e) { /* лишаю старе */ }
   }
   // скан «ось-ось пампить/дампить»: беру ліквідні монети, дивлюсь 5-хв свічки — обсяг останніх 2 свічок проти звичайного (прискорення) + стиснення діапазону перед цим (пружина). Без сплеску обсягу монету не торгую.
-  const SCAN_N = +process.env.SCAN_N || 80, MIN_SPIKE = +process.env.MIN_SPIKE || 1.8, MIN_RANGE24 = +process.env.MIN_RANGE24_PCT || 10;
+  const SCAN_N = +process.env.SCAN_N || 150, MIN_SPIKE = +process.env.MIN_SPIKE || 1.8, MIN_RANGE24 = +process.env.MIN_RANGE24_PCT || 6;
   // «важкі» монети й токенізовані акції/метали не торгую — вони не дають великих відсотків; можна доповнити змінною EXCLUDE (через кому)
   const EXCL = new Set(("BTC,ETH,BNB,XRP,SOL,ADA,DOGE,TRX,LTC,BCH,LINK,DOT,AVAX,XLM,HBAR,UNI,AAVE,ATOM,ETC,XMR,TON,SHIB,NEAR,APT,ARB,OP,FIL,INJ,SUI,TAO,HYPE,ZEC,XAU,XAG,NVDA,MSTR,SNDK,NBIS,KORU,SOXL,SOXS,TSLA,AAPL,COIN,MSFT,GOOGL,AMZN,META,SPX,NDX" + (process.env.EXCLUDE ? "," + process.env.EXCLUDE : "")).split(",").map(x => x.trim().toUpperCase()).filter(Boolean));
   const baseOf = (sym) => sym.replace(/USDT$/, "").replace(/^1000+/, "");
@@ -128,7 +128,9 @@ function create(host) {
     if (!cand.length) return false;
     const hot = (await scanHot(cand)).filter(h => h.spike >= MIN_SPIKE).sort((a, b) => b.score - a.score);
     const N = nCoins(), old = SYMS(), keep = old.filter(sy => busy[sy]).slice(0, N);   // монети з відкритими ногами не міняю
-    const fill = hot.map(h => h.sym).filter(sy => !keep.includes(sy)).slice(0, Math.max(0, N - keep.length));
+    const rng = (x) => (+x.highPrice24h / (+x.lowPrice24h || 1) - 1) * 100;
+    const warm = cand.slice().sort((a, b) => rng(b) - rng(a)).map(x => x.symbol);   // решта слотів — найрухливіші за добу (тригери маржу не займають, поки не спрацюють)
+    const fill = [...hot.map(h => h.sym), ...warm].filter((sy, k, arr) => arr.indexOf(sy) === k && !keep.includes(sy)).slice(0, Math.max(0, N - keep.length));
     const next = [...keep, ...fill];
     pickedAt = now(); lsSet("an.pickedAt", pickedAt);
     if (next.join() !== old.join()) {
@@ -138,7 +140,7 @@ function create(host) {
           for (const flt of [null, "StopOrder"]) { const od = (await priv("GET", "/v5/order/realtime", Object.assign({ category: "linear", symbol: sy, limit: 50 }, flt ? { orderFilter: flt } : {}))).list || []; for (const o of od) if (/^an_[eat]/.test(o.orderLinkId || "") && !o.reduceOnly) await cancel(sy, o.orderId); }
         } catch (e) { /* ок */ }
       }
-      log(`🔥 Гарячі монети (${next.length}): ${next.map(sy => { const h = hot.find(q => q.sym === sy); return short(sy) + (h ? ` ×${h.spike.toFixed(1)}` : " (є позиція)"); }).join(", ") || "немає"} · сплеск обсягу ≥ ×${MIN_SPIKE} за 5-хв свічками`, "ok");
+      log(`🔥 Монети з тригерами (${next.length}; зі сплеском обсягу ${next.filter(sy => hot.some(q => q.sym === sy)).length}): ${next.map(sy => { const h = hot.find(q => q.sym === sy); return short(sy) + (h ? ` ×${h.spike.toFixed(1)}` : busy[sy] ? " (є позиція)" : ""); }).join(", ") || "немає"} · сплеск обсягу ≥ ×${MIN_SPIKE} за 5-хв свічками`, "ok");
     }
     return true;
   }

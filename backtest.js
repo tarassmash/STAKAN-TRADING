@@ -53,10 +53,10 @@ function grid(candles, tick, usdt) {
 function report(candles, tick, cfg) {
   const rows = grid(candles, tick, cfg.usdt), enough = rows.filter(r => r.train.n >= 20);
   const best = (list) => [...list].sort((a, b) => b.train.pnl - a.train.pnl).slice(0, 5);
-  const cur = run(candles, tick, { look: cfg.look, take: cfg.take, stop: cfg.stop, fade: false });
+  const cur = run(candles, tick, { look: cfg.look, take: cfg.take, stop: cfg.stop, fade: cfg.mode === "fade" });
   return {
     days: +((candles.length) / 1440).toFixed(1), usdt: cfg.usdt,
-    current: { look: cfg.look, take: cfg.take, stop: cfg.stop, all: sum(cur, cfg.usdt, 0, candles.length) },
+    current: { mode: cfg.mode === "fade" ? "відскок" : "пробій", look: cfg.look, take: cfg.take, stop: cfg.stop, all: sum(cur, cfg.usdt, 0, candles.length) },
     breakout: best(enough.filter(r => !r.fade)), fade: best(enough.filter(r => r.fade)),
     total: rows.length, both: rows.filter(r => r.train.pnl > 0 && r.check.pnl > 0 && r.train.n >= 20).length,
   };

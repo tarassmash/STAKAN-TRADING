@@ -92,10 +92,12 @@ function create(host) {
 
   // пробій: умовні Buy Stop Limit над максимумом і Sell Stop Limit під мінімумом за CFG.look хвилин (баланс не резервують)
   async function arm(sym, last, side, mineOrders) {
-    const up = side === "Buy", d = up ? 1 : -1, i = await inst(sym);
+    // пробій: BUY над максимумом, SELL під мінімумом; відскок: навпаки — BUY під мінімумом, SELL над максимумом
+    const fade = CFG.mode === "fade", d = side === "Buy" ? 1 : -1, up = (side === "Buy") !== fade, i = await inst(sym);
     const list = mineOrders.filter(o => o.side === side && !o.reduceOnly && RE_E.test(o.orderLinkId || ""));
     for (const o of list.slice(1)) await cancel(sym, o.orderId);
-    const cur = list[0];
+    let cur = list[0];
+    if (cur && cur.triggerDirection && +cur.triggerDirection !== (up ? 1 : 2)) { await cancel(sym, cur.orderId); cur = null; }   // змінили режим
     if (cur && (!(+cur.triggerPrice > 0) || cur.orderStatus === "New" || cur.orderStatus === "PartiallyFilled")) {   // тригер спрацював, а ліміт не виконався
       if (now() - +cur.updatedTime > 30000) await cancel(sym, cur.orderId);
       return null;
@@ -103,8 +105,8 @@ function create(host) {
     const lv = await levels(sym); if (!lv) return cur ? cur.triggerPrice : null;
     const trig = rnd(up ? lv.hh + +i.tick : lv.ll - +i.tick, i.tick, up);
     if (up ? +trig <= last : +trig >= last) return cur ? cur.triggerPrice : null;
-    const price = rnd(+trig * (1 + d * SLIP / 100), i.tick, up);
-    const sl = rnd(+trig * (1 - d * (CFG.stop + HARD_GAP) / 100), i.tick, up);
+    const price = fade ? trig : rnd(+trig * (1 + d * SLIP / 100), i.tick, d > 0);
+    const sl = rnd(+trig * (1 - d * (CFG.stop + HARD_GAP) / 100), i.tick, d > 0);
     if (!cur) {
       await prepare(sym);
       await post("/v5/order/create", { category: "linear", symbol: sym, side, orderType: "Limit", qty: qtyFor(i, +trig), price, timeInForce: "GTC", triggerPrice: trig, triggerDirection: up ? 1 : 2, triggerBy: "LastPrice", positionIdx: idx(sym, side), stopLoss: sl, slTriggerBy: "LastPrice", orderLinkId: TAG + "_e" + now() + Math.floor(Math.random() * 1e4) });
@@ -229,6 +231,7 @@ function create(host) {
       if (o && o[k] !== "" && o[k] != null && Number.isFinite(v)) CFG[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], v));
     }
     if (o && o.coin != null) { const c = String(o.coin).toUpperCase().replace(/[^A-Z0-9]/g, ""); CFG.coin = !c ? "" : c.endsWith("USDT") ? c : c + "USDT"; }
+    if (o && o.mode != null) CFG.mode = o.mode === "fade" ? "fade" : "break";
     lsSet("br.cfg", CFG); pickedAt = 0;
   }
   async function start(cfg) {
@@ -238,7 +241,7 @@ function create(host) {
     try { await inst(CFG.coin); } catch (e) { throw new Error("Немає такої монети на Bybit: " + CFG.coin); }
     coins = coins.filter(c => OPEN[c + "|Buy"] || OPEN[c + "|Sell"]);
     running = true; lsSet("br.run", true); pickedAt = 0;
-    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · пробій за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}% · трейлінг ${CFG.trail || "вимк"}${CFG.trail ? "%" : ""}`, "ok");
+    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · ${CFG.mode === "fade" ? "ВІДСКОК" : "ПРОБІЙ"} за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}% · трейлінг ${CFG.trail || "вимк"}${CFG.trail ? "%" : ""}`, "ok");
     tick().catch(() => {});
     return "Запущено";
   }
@@ -289,7 +292,7 @@ function create(host) {
     for (const o of orders) {
       if (o.reduceOnly && !RE_X.test(o.orderLinkId || "")) continue;   // стоп біржі беру з позиції
       const trig = +o.triggerPrice || 0, buy = o.side === "Buy";
-      lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : (buy ? "BUY" : "SELL") + (trig ? " STOP" : " LIMIT") });
+      lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : (buy ? "BUY" : "SELL") + (trig ? (CFG.mode === "fade" ? " ВІДСКОК" : " STOP") : " LIMIT") });
     }
     for (const x of (p.list || []).filter(x => +x.size > 0)) {
       lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size });

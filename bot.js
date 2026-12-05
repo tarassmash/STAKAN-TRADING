@@ -90,7 +90,8 @@ function create(host) {
   const TOTAL_M = +process.env.TOTAL_MARGIN_USDT || 25;   // МАРЖА на всі монети разом; на монету = TOTAL_M / NMAX, номінал позиції = маржа × плече (≤ макс. плеча монети)
   const WTS = (process.env.TRANCHE_WEIGHTS || "0.24,0.32,0.44").split(",").map(Number).filter(x => x > 0), WSUM = WTS.reduce((a, x) => a + x, 0) || 1;
   const TRANCHES = WTS.length, ADD2 = +process.env.ADD2_PCT || 3;   // вхід малий, перший добір більший, найдальший «крайній» добір — найбільший лот
-  const posCap = (i) => TOTAL_M / Math.max(1, NMAX) * Math.max(1, Math.min(CFG.lev || 1, i.maxLev || 1)), sizesFor = (i) => { const cap = posCap(i); return WTS.map(w => cap * w / WSUM); };
+  const MAX_POS = +process.env.MAX_POS_USDT || 25;   // жорстка стеля НОМІНАЛУ однієї позиції (вхід + добори), незалежно від плеча
+  const posCap = (i) => Math.min(MAX_POS, TOTAL_M / Math.max(1, NMAX) * Math.max(1, Math.min(CFG.lev || 1, i.maxLev || 1))), sizesFor = (i) => { const cap = posCap(i); return WTS.map(w => cap * w / WSUM); };
   const filledOfS = (used, sz) => { let c = 0, n = 0; for (const x of sz) { c += x; if (used >= c * 0.85) n++; } return n; };
   const ENTRYPX = {};
   const maxLeg = () => TOTAL_M / Math.max(1, NMAX) * WTS[0] / WSUM;   // маржа першого входу (для показу)

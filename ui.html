@@ -27,6 +27,11 @@
   .log { height:170px; overflow-y:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:8px; }
   .log .ok { color:var(--green); } .log .err { color:var(--red); } .log .info { color:var(--muted); }
   .tbl { overflow-x:auto; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:4px; }
+  .gc { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:4px 6px 2px; cursor:pointer; min-width:0; }
+  .gc.sel { border-color:var(--yellow); } .gc.pos { border-color:#3b82f6; }
+  .gc .h { display:flex; justify-content:space-between; font-size:.66rem; gap:2px; } .gc .h b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .gc canvas { width:100%; height:58px; display:block; } @media (min-width:700px) { #grid { grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); } .gc canvas { height:84px; } }
 </style>
 </head>
 <body>
@@ -38,6 +43,11 @@
   <div class="panel">
     <button class="btn" id="go">▶ ЗАПУСТИТИ</button>
     <div class="stats" id="stats"></div>
+  </div>
+
+  <div class="panel" id="gridPanel">
+    <h2 style="margin-top:0">Усі монети з тригерами · <span id="gN">0</span> <span class="mut" style="text-transform:none;letter-spacing:0">— натисніть на картку, щоб відкрити великий графік нижче</span></h2>
+    <div id="grid"></div>
   </div>
 
   <div class="panel" id="chartPanel">
@@ -208,10 +218,65 @@ load(); setInterval(load, 2000);
   }
   function pickSym() {
     const S = window.S; if (!S || !S.bot) return "";
-    return (S.bot.cfg && S.bot.cfg.pickSym) || (S.bot.rows[0] && S.bot.rows[0].sym) || (S.bot.cand[0] && S.bot.cand[0].sym) || "";
+    return window.PICKSYM || (S.bot.cfg && S.bot.cfg.pickSym) || (S.bot.rows[0] && S.bot.rows[0].sym) || (S.bot.cand[0] && S.bot.cand[0].sym) || "";
   }
   setInterval(() => { const s = pickSym(); if (s && s !== sym) connect(s); }, 1500);
   setInterval(() => { draw(); panels(); }, 500);
+})();
+</script>
+<script>
+"use strict";
+// ===== сітка міні-графіків: усі монети бота на одному екрані (1-хв свічки з Bybit напряму з браузера + мої тригери/позиції) =====
+(function () {
+  const $ = (id) => document.getElementById(id), grid = $("grid"), CARDS = {}, K = {}, T0 = {};
+  const fx = (v) => v == null || !Number.isFinite(+v) ? "—" : (+v).toPrecision(5).replace(/\.?0+$/, "");
+  const short = (s) => s.replace(/USDT$/, "");
+  async function loadK(sym) {
+    try {
+      const r = await fetch("https://api.bybit.com/v5/market/kline?category=linear&interval=1&limit=60&symbol=" + sym).then(r => r.json());
+      const l = (r.result && r.result.list || []).map(a => ({ o: +a[1], h: +a[2], l: +a[3], c: +a[4] })).reverse();
+      if (l.length) K[sym] = l;
+    } catch (e) { /* наступного разу */ }
+  }
+  let rr = 0;
+  setInterval(async () => {   // по 8 монет кожні 2 с — всі ~50 оновлюються за ~12 с
+    const S = window.S; if (!S || !S.bot) return; const syms = S.bot.rows.map(r => r.sym); if (!syms.length) return;
+    const batch = []; for (let k = 0; k < 8; k++) batch.push(syms[(rr + k) % syms.length]); rr = (rr + 8) % syms.length;
+    await Promise.all([...new Set(batch)].map(loadK));
+  }, 2000);
+  function ensure(r) {
+    if (CARDS[r.sym]) return CARDS[r.sym];
+    const d = document.createElement("div"); d.className = "gc"; d.innerHTML = '<div class="h"><b></b><span class="p"></span></div><canvas></canvas>';
+    d.onclick = () => { window.PICKSYM = r.sym; const c = $("chartPanel"); if (c) c.scrollIntoView({ behavior: "smooth" }); };
+    grid.appendChild(d); return (CARDS[r.sym] = { el: d, cv: d.querySelector("canvas"), b: d.querySelector("b"), p: d.querySelector(".p") });
+  }
+  function drawCard(r, card) {
+    const cv = card.cv, ctx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return; if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    const c = (K[r.sym] || []).slice(-48); if (c.length < 2) { ctx.fillStyle = "#848e9c"; ctx.font = "10px sans-serif"; ctx.fillText("…", 6, 14); return; }
+    const last = r.last || c[c.length - 1].c, lines = [];
+    if (r.up) lines.push([r.up, "#0ecb81", [3, 3]]); if (r.dn) lines.push([r.dn, "#f6465d", [3, 3]]);
+    for (const p of r.pos || []) { lines.push([p.avg, "#f0b90b", []]); if (p.exit && p.exit / last < 1.05 && p.exit / last > 0.95) lines.push([p.exit, "#a855f7", []]); }
+    let lo = Math.min(...c.map(x => x.l)), hi = Math.max(...c.map(x => x.h));
+    for (const l of lines) if (Math.abs(l[0] / last - 1) < 0.02) { lo = Math.min(lo, l[0]); hi = Math.max(hi, l[0]); }
+    const pad = (hi - lo) * 0.05 || last * 0.001; lo -= pad; hi += pad;
+    const y = (p) => 2 + (hi - p) / (hi - lo) * (H - 4), step = W / 48, x0 = W - c.length * step;
+    c.forEach((k, i) => { const x = x0 + i * step + step / 2, up = k.c >= k.o, col = up ? "#0ecb81" : "#f6465d"; ctx.strokeStyle = col; ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y(k.h)); ctx.lineTo(x, y(k.l)); ctx.stroke(); const t = y(Math.max(k.o, k.c)); ctx.fillRect(x - step * 0.3, t, step * 0.6, Math.max(1, y(Math.min(k.o, k.c)) - t)); });
+    for (const l of lines) { if (l[0] < lo || l[0] > hi) continue; ctx.strokeStyle = l[1]; ctx.setLineDash(l[2]); ctx.beginPath(); ctx.moveTo(0, y(l[0])); ctx.lineTo(W, y(l[0])); ctx.stroke(); ctx.setLineDash([]); }
+  }
+  function render() {
+    const S = window.S; if (!S || !S.bot) return; const rows = S.bot.rows.slice().sort((a, b) => (b.pos.length - a.pos.length) || a.sym.localeCompare(b.sym));
+    $("gN").textContent = rows.length;
+    const keep = new Set(rows.map(r => r.sym)); for (const k of Object.keys(CARDS)) if (!keep.has(k)) { CARDS[k].el.remove(); delete CARDS[k]; }
+    for (const r of rows) {
+      const card = ensure(r), pn = (r.pos || []).reduce((a, p) => a + (+p.upnl || 0), 0);
+      card.b.textContent = short(r.sym) + " " + fx(r.last); card.p.textContent = r.pos && r.pos.length ? (pn >= 0 ? "+" : "") + pn.toFixed(2) + "$" : ""; card.p.className = "p " + (pn >= 0 ? "up" : "dn");
+      card.el.classList.toggle("pos", !!(r.pos && r.pos.length)); card.el.classList.toggle("sel", window.PICKSYM === r.sym);
+      grid.appendChild(card.el); drawCard(r, card);
+    }
+  }
+  setInterval(render, 1000);
 })();
 </script>
 </body>

@@ -4,8 +4,8 @@
 // Жодних доборів, фільтрів, хеджів і розвантажень.
 "use strict";
 
-const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1 };
-const LIMITS = { usdt: [5, 100], look: [1, 200], take: [0.3, 20], stop: [0.3, 10] };
+const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1, trail: 0.5 };
+const LIMITS = { usdt: [5, 100], look: [1, 200], trail: [0, 10], take: [0.3, 20], stop: [0.3, 10] };
 const HARD_GAP = 0.5;        // аварійний ринковий стоп на стільки % далі за лімітний
 const SLIP = 0.2;            // лімітна ціна входу не далі 0.2 % за тригером
 
@@ -116,10 +116,20 @@ function create(host) {
 
   // супровід позиції: тейк і стоп — лімітки мейкера; на біржі лише аварійний ринковий стоп на HARD_GAP % далі
   const STOPPING = {};
+  const PEAK = lsGet("br.peak", {});   // найкраща ціна позиції, коли трейлінг увімкнувся
   async function manage(sym, p, last, mineOrders, q) {
     const side = p.side, up = side === "Buy", d = up ? 1 : -1, i = await inst(sym), avg = +p.avgPrice, key = sym + "|" + side;
     const sl = rnd(avg * (1 - d * CFG.stop / 100), i.tick, up), tp = rnd(avg * (1 + d * CFG.take / 100), i.tick, up);
-    const hard = rnd(avg * (1 - d * (CFG.stop + HARD_GAP) / 100), i.tick, up);
+    let hard = rnd(avg * (1 - d * (CFG.stop + HARD_GAP) / 100), i.tick, up);
+    // трейлінг: дійшли до тейка — фіксований тейк не ставлю, тягну за ціною
+    let trailAt = null;
+    if (CFG.trail > 0 && (PEAK[key] || (up ? last >= +tp : last <= +tp))) {
+      if (!PEAK[key]) log(`${short(sym)}: 📈 +${CFG.take}% досягнуто — вмикаю трейлінг ${CFG.trail}%`, "ok");
+      if (!PEAK[key] || (up ? last > PEAK[key] : last < PEAK[key])) { PEAK[key] = last; lsSet("br.peak", PEAK); }
+      trailAt = rnd(PEAK[key] * (1 - d * CFG.trail / 100), i.tick, up);
+      const lock = rnd(PEAK[key] * (1 - d * (CFG.trail + HARD_GAP) / 100), i.tick, up);   // аварійний теж підтягується
+      if (up ? +lock > +hard && +lock < last : +lock < +hard && +lock > last) hard = lock;
+    }
     const exitSide = up ? "Sell" : "Buy";
     const exits = mineOrders.filter(o => o.reduceOnly && o.side === exitSide && RE_X.test(o.orderLinkId || ""));
     const has = +p.stopLoss || 0;
@@ -127,12 +137,18 @@ function create(host) {
       if (!has) { await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Market", qty: String(p.size), reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: TAG + "_s" + now() }); log(`${short(sym)}: 🛑 ціна за аварійним стопом — закриваю ринком`, "err"); }
       return { tp: +tp, sl: +sl };
     }
-    if (Math.abs(has - +hard) >= +i.tick / 2) {
+    const better = !has || (up ? +hard > has : +hard < has);
+    if (Math.abs(has - +hard) >= +i.tick / 2 && (!PEAK[key] || better)) {
       try { await post("/v5/position/trading-stop", { category: "linear", symbol: sym, positionIdx: +p.positionIdx || 0, stopLoss: hard, tpslMode: "Full", slOrderType: "Market", slTriggerBy: "LastPrice" }); }
       catch (e) { if (e.code !== 34040) errLog("s" + key, `${short(sym)}: НЕ вдалося поставити аварійний стоп ${hard}: ${e.message}`); }
     }
     for (const o of exits.slice(1)) await cancel(sym, o.orderId);
     if (!STOPPING[key] && (up ? last <= +sl : last >= +sl)) { STOPPING[key] = true; log(`${short(sym)}: 🛑 стоп ${sl} — виходжу лімітом по найкращій ціні`, "err"); }
+    if (!STOPPING[key] && trailAt && (up ? last <= +trailAt : last >= +trailAt)) { STOPPING[key] = true; log(`${short(sym)}: 🎯 трейлінг ${trailAt} — фіксую лімітом`, "ok"); }
+    if (trailAt && !STOPPING[key]) {   // поки тягнемо — лімітки тейка немає
+      if (exits[0]) await cancel(sym, exits[0].orderId);
+      return { tp: +trailAt, sl: +hard };
+    }
     let px;
     if (STOPPING[key]) {          // лімітка стоїть першою в стакані і переставляється за ціною
       px = rnd((up ? q.ask : q.bid) || last + d * +i.tick, i.tick, up);
@@ -157,7 +173,7 @@ function create(host) {
     } catch (e) { /* без суми */ }
     if (pnl != null) { ST.realized = +(ST.realized + pnl).toFixed(4); if (pnl >= 0) ST.wins++; else ST.losses++; }
     log(`${short(sym)}: ${side === "Buy" ? "лонг" : "шорт"} закрито ${pnl == null ? "(суму дивись у Bybit)" : (pnl >= 0 ? "+" : "") + pnl.toFixed(4) + " USDT"}`, pnl != null && pnl < 0 ? "err" : "ok");
-    delete OPEN[sym + "|" + side]; delete STOPPING[sym + "|" + side]; save();
+    delete OPEN[sym + "|" + side]; delete STOPPING[sym + "|" + side]; delete PEAK[sym + "|" + side]; lsSet("br.peak", PEAK); save();
   }
 
   async function tick() {
@@ -222,7 +238,7 @@ function create(host) {
     try { await inst(CFG.coin); } catch (e) { throw new Error("Немає такої монети на Bybit: " + CFG.coin); }
     coins = coins.filter(c => OPEN[c + "|Buy"] || OPEN[c + "|Sell"]);
     running = true; lsSet("br.run", true); pickedAt = 0;
-    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · пробій за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}%`, "ok");
+    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · пробій за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}% · трейлінг ${CFG.trail || "вимк"}${CFG.trail ? "%" : ""}`, "ok");
     tick().catch(() => {});
     return "Запущено";
   }
@@ -279,6 +295,8 @@ function create(host) {
       lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size });
       if (+x.stopLoss) lines.push({ price: +x.stopLoss, kind: "stop", title: "АВАРІЙНИЙ" });
       lines.push({ price: +x.avgPrice * (1 - (x.side === "Buy" ? 1 : -1) * CFG.stop / 100), kind: "stop", title: "СТОП" });
+      const peak = PEAK[sym + "|" + x.side];
+      if (peak && CFG.trail > 0) lines.push({ price: peak * (1 - (x.side === "Buy" ? 1 : -1) * CFG.trail / 100), kind: "take", title: "ТРЕЙЛ" });
     }
     const data = {
       sym, tf: interval, tick: i.tick,
@@ -306,10 +324,39 @@ function create(host) {
     if (candles.length < 500) throw new Error("замало історії по " + sym);
     return Object.assign({ sym }, require("./backtest").report(candles, +i.tick, CFG));
   }
+  // пошук тренду: сильний рух за 4 години з малими відкатами (тільки читає ринок)
+  async function scan() {
+    const t = (await bx("/v5/market/tickers", { query: { category: "linear" } })).list || [];
+    const cand = t.filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= 5e6)
+      .sort((a, b) => Math.abs(+b.price24hPcnt) - Math.abs(+a.price24hPcnt)).slice(0, 80);
+    const out = [];
+    for (let n = 0; n < cand.length; n += 8) {
+      await Promise.all(cand.slice(n, n + 8).map(async (x) => {
+        try {
+          const c = ((await bx("/v5/market/kline", { query: { category: "linear", symbol: x.symbol, interval: "5", limit: 48 } })).list || []).map(k => +k[4]).reverse();
+          const r = trend(c);
+          if (r) out.push(Object.assign({ sym: x.symbol, turn: Math.round(+x.turnover24h / 1e6) }, r));
+        } catch (e) { /* пропускаю монету */ }
+      }));
+    }
+    return { list: out.filter(r => Math.abs(r.move) >= 2).sort((a, b) => b.score - a.score).slice(0, 10) };
+  }
+  function trend(c) {
+    if (c.length < 40) return null;
+    const move = (c[c.length - 1] / c[0] - 1) * 100, d = move >= 0 ? 1 : -1;
+    let path = 0, ext = c[0], back = 0;
+    for (let k = 1; k < c.length; k++) {
+      path += Math.abs(c[k] - c[k - 1]);
+      if (d * (c[k] - ext) > 0) ext = c[k];
+      back = Math.max(back, d * (ext - c[k]) / ext * 100);
+    }
+    const eff = path ? Math.abs(c[c.length - 1] - c[0]) / path : 0;   // 1 = рівно в один бік
+    return { move: +move.toFixed(2), back: +back.toFixed(2), eff: +eff.toFixed(2), score: +(Math.abs(move) * eff / (1 + back)).toFixed(3) };
+  }
   const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG });
 
   const timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
   if (timer.unref && process.env.BOT_UNREF) timer.unref();
-  return { start, stop, setCfg, view, tick, chart, backtest };
+  return { start, stop, setCfg, view, tick, chart, backtest, scan };
 }
 module.exports = { create };

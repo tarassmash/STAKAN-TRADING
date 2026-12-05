@@ -131,6 +131,9 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/healthz") return json(200, { ok: true });
     if (!authorised(req)) { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="Shukin Breakout"' }); return res.end("Потрібен пароль (UI_PASSWORD)"); }
     if (url.pathname === "/api/state") return json(200, state());
+    if (url.pathname === "/api/scan") {
+      try { return json(200, await BOT.scan()); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
+    }
     if (url.pathname === "/api/test") {
       try { return json(200, await BOT.backtest(url.searchParams.get("coin"))); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
     }

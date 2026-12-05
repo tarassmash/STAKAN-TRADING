@@ -16,17 +16,19 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <label>Монета<input id="coin" placeholder="напр. EVAA" autocapitalize="characters" autocomplete="off"></label>
 <label>USDT на позицію<input id="usdt" inputmode="decimal"></label>
 <label>Пробій за, хв<input id="look" inputmode="numeric"></label>
-<label>Тейк %<input id="take" inputmode="decimal"></label>
+<label>Тейк / старт трейлу %<input id="take" inputmode="decimal"></label>
 <label>Стоп %<input id="stop_" inputmode="decimal"></label>
+<label>Трейлінг % (0 = вимк)<input id="trail" inputmode="decimal"></label>
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
+<div class="box"><button id="scan" style="background:#7c3aed">🔍 Знайти тренд</button><div id="sres" class="mut"></div></div>
 <div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1s">1с</button><button data-tf="5s">5с</button><button data-tf="15s">15с</button><button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Buy Stop ▲</th><th>Sell Stop ▼</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="box"><button id="test" style="background:#2563eb">Тест на історії (7 днів)</button><div id="tres" class="mut"></div></div>
 <div class="box" id="log"></div>
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
-const $=id=>document.getElementById(id), F={coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_"};
+const $=id=>document.getElementById(id), F={coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_",trail:"trail"};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 let filled=false;
 async function refresh(){
@@ -47,6 +49,15 @@ async function act(what){
 $("start").onclick=()=>act("start");$("stop").onclick=()=>act("stop");
 refresh();setInterval(refresh,3000);
 
+$("scan").onclick=async()=>{
+  const out=$("sres");$("scan").disabled=true;out.textContent="шукаю…";
+  try{
+    const R=await (await fetch("/api/scan",{cache:"no-store"})).json();
+    if(R.error){out.textContent=R.error;return}
+    out.innerHTML=R.list.length?`<table><tr><th>Монета</th><th>Рух за 4 год</th><th>Макс. відкат</th><th>Рівність</th><th>Обіг, млн</th></tr>${R.list.map(r=>`<tr data-coin="${esc(r.sym.replace(/USDT$/,""))}" style="cursor:pointer"><td><b>${esc(r.sym.replace(/USDT$/,""))}</b></td><td class="${r.move>0?"up":"dn"}">${r.move>0?"+":""}${r.move}%</td><td>${r.back}%</td><td>${Math.round(r.eff*100)}%</td><td>${r.turn}</td></tr>`).join("")}</table><p>Натисніть на монету, щоб вписати її в поле, потім СТОП і СТАРТ.</p>`:"зараз немає рівних трендів";
+    out.querySelectorAll("[data-coin]").forEach(tr=>tr.onclick=()=>{$("coin").value=tr.dataset.coin;scrollTo({top:0,behavior:"smooth"})});
+  }catch(e){out.textContent="помилка"}finally{$("scan").disabled=false}
+};
 $("test").onclick=async()=>{
   const out=$("tres");$("test").disabled=true;out.textContent="рахую…";
   try{
@@ -55,7 +66,7 @@ $("test").onclick=async()=>{
     const money=v=>`<span class="${v<0?"dn":"up"}">${v>0?"+":""}${v.toFixed(2)}</span>`;
     const table=(title,list)=>`<h3>${title}</h3><table><tr><th>Вікно, хв</th><th>Тейк</th><th>Стоп</th><th>Угод</th><th>Плюсів</th><th>Підбір</th><th>Перевірка</th></tr>${list.map(r=>`<tr><td>${r.look}</td><td>${r.take}%</td><td>${r.stop}%</td><td>${r.all.n}</td><td>${r.all.n?Math.round(r.all.wins/r.all.n*100):0}%</td><td>${money(r.train.pnl)}</td><td>${money(r.check.pnl)}</td></tr>`).join("")}</table>`;
     const c=R.current;
-    out.innerHTML=`<p>${esc(R.sym)} · ${R.days} дн · ${R.usdt} USDT на угоду · з комісіями</p><p>Поточні (вікно ${c.look}, тейк ${c.take}%, стоп ${c.stop}%): ${c.all.n} угод, плюсів ${c.all.n?Math.round(c.all.wins/c.all.n*100):0}%, разом ${money(c.all.pnl)} USDT</p>`+table("Найкращі на пробій",R.breakout)+table("Найкращі на відскок",R.fade)+`<p>«Підбір» — перші 2/3 періоду, «Перевірка» — остання 1/3, яку підбір не бачив. У плюсі в обох частинах: ${R.both} з ${R.total} варіантів.</p>`;
+    out.innerHTML=`<p>${esc(R.sym)} · ${R.days} дн · ${R.usdt} USDT на угоду · з комісіями · без трейлінгу, стоп ринком</p><p>Поточні (вікно ${c.look}, тейк ${c.take}%, стоп ${c.stop}%): ${c.all.n} угод, плюсів ${c.all.n?Math.round(c.all.wins/c.all.n*100):0}%, разом ${money(c.all.pnl)} USDT</p>`+table("Найкращі на пробій",R.breakout)+table("Найкращі на відскок",R.fade)+`<p>«Підбір» — перші 2/3 періоду, «Перевірка» — остання 1/3, яку підбір не бачив. У плюсі в обох частинах: ${R.both} з ${R.total} варіантів.</p>`;
   }catch(e){out.textContent="помилка"}finally{$("test").disabled=false}
 };
 

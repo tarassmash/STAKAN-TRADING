@@ -93,7 +93,11 @@ async function drawChart(){
     const isSec=D.tf.endsWith("s"), sec=isSec?parseInt(D.tf):+D.tf*60;
     chart.applyOptions({timeScale:{secondsVisible:isSec}});
     const first=D.candles.length?D.candles[0][0]/1000:0;
-    series.setMarkers(D.fills.filter(f=>f[0]/1000>=first).map(f=>({time:Math.floor(f[0]/1000/sec)*sec+TZ,position:f[1]==="Buy"?"belowBar":"aboveBar",shape:f[1]==="Buy"?"arrowUp":"arrowDown",color:f[1]==="Buy"?COL.buy:COL.sell,size:0.5})));
+    // одна стрілка на свічку для кожної сторони (часткові виконання зливаються)
+    const mk=new Map();
+    for(const f of D.fills){if(f[0]/1000<first)continue;const time=Math.floor(f[0]/1000/sec)*sec+TZ,buy=f[1]==="Buy";
+      mk.set(time+f[1],{time,position:buy?"belowBar":"aboveBar",shape:buy?"arrowUp":"arrowDown",color:buy?COL.buy:COL.sell,size:0.5})}
+    series.setMarkers([...mk.values()].sort((a,b)=>a.time-b.time));
     const sig=JSON.stringify(D.lines);
     if(sig!==lineSig){
       priceLines.forEach(l=>series.removePriceLine(l));

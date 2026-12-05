@@ -21,11 +21,12 @@ function create(host) {
   const CFG = Object.assign({}, DEF, lsGet("br.cfg", {}));
   let running = !!lsGet("br.run", false), coins = lsGet("br.coins", []), pickedAt = 0, busy = false, cleaned = false;
   const OPEN = lsGet("br.open", {});   // "SYM|Buy" -> { at }
-  const ST = Object.assign({ realized: 0, wins: 0, losses: 0 }, lsGet("br.st", {}));
+  const ST = Object.assign({ realized: 0, wins: 0, losses: 0 }, lsGet("br.st2", {}));
+  ST.seen = ST.seen || [];
   const LOG = lsGet("br.log", []);
   const VIEW = { rows: [], err: "" };
   const INST = {}, MODE = {}, LEVSET = {}, ERRAT = {};
-  const save = () => { lsSet("br.coins", coins); lsSet("br.open", OPEN); lsSet("br.st", ST); };
+  const save = () => { lsSet("br.coins", coins); lsSet("br.open", OPEN); lsSet("br.st2", ST); };
   function log(msg, cls) { LOG.unshift([now(), String(msg), cls || "info"]); LOG.length = Math.min(LOG.length, 150); lsSet("br.log", LOG); host.log && host.log(msg); }
   const errLog = (key, msg) => { if (!ERRAT[key] || now() - ERRAT[key] > 60000) { ERRAT[key] = now(); log(msg, "err"); } };
   const short = (s) => s.replace(/USDT$/, "");
@@ -137,7 +138,8 @@ function create(host) {
     try {
       const r = await priv("GET", "/v5/position/closed-pnl", { category: "linear", symbol: sym, limit: 20 });
       const since = OPEN[sym + "|" + side].at - 60000, want = side === "Buy" ? "Sell" : "Buy";
-      const rows = (r.list || []).filter(x => x.side === want && +x.updatedTime >= since);
+      const rows = (r.list || []).filter(x => x.side === want && +x.updatedTime >= since && !ST.seen.includes(x.orderId));
+      ST.seen = [...ST.seen, ...rows.map(x => x.orderId)].slice(-300);
       if (rows.length) pnl = rows.reduce((a, x) => a + +x.closedPnl, 0);
     } catch (e) { /* без суми */ }
     if (pnl != null) { ST.realized = +(ST.realized + pnl).toFixed(4); if (pnl >= 0) ST.wins++; else ST.losses++; }
@@ -148,8 +150,8 @@ function create(host) {
   async function tick() {
     if (busy || !keys()) return; busy = true;
     try {
-      const positions = await all("/v5/position/list", { limit: 200 });
       const orders = [...await all("/v5/order/realtime"), ...await all("/v5/order/realtime", { orderFilter: "StopOrder" })].filter((o, k, a) => a.findIndex(q => q.orderId === o.orderId) === k);
+      const positions = await all("/v5/position/list", { limit: 200 });   // після заявок, щоб не подвоїти вхід
       if (!cleaned) {   // разово: знімаю заявки входу/добору старої версії (виходи й стопи старих позицій лишаю)
         for (const o of orders) if (/^an_[tea]/.test(o.orderLinkId || "")) await cancel(o.symbol, o.orderId);
         const old = positions.filter(p => +p.size > 0 && !coins.includes(p.symbol) && !OPEN[p.symbol + "|" + p.side]);

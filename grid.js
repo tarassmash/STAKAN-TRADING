@@ -3,7 +3,7 @@
 // За краєм сітки стоп: усе знімається й закривається, сітка вимикається. Ордери з міткою gr_.
 "use strict";
 const DEF = { levels: 5, step: 0.4, usdt: 5, stop: 1 };
-const LIMITS = { levels: [1, 15], step: [0.15, 5], usdt: [5, 50], stop: [0.3, 10] };
+const LIMITS = { levels: [1, 15], step: [0.15, 5], usdt: [5, 200], stop: [0.3, 10] };
 const FEE = 0.02;   // % мейкера за сторону
 
 function create(h) {

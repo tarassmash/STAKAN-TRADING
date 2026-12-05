@@ -25,7 +25,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div class="box"><b>Сітка мікротейків</b> <span class="mut">(монета з поля вгорі; пробійний бот при цьому стає на СТОП)</span><br>
 <label>Рівнів у бік<input id="g_levels" inputmode="numeric"></label>
 <label>Крок = тейк %<input id="g_step" inputmode="decimal"></label>
-<label>USDT на рівень<input id="g_usdt" inputmode="decimal"></label>
+<label>USDT на рівень (5–200)<input id="g_usdt" inputmode="decimal"></label>
 <label>Стоп за краєм %<input id="g_stop" inputmode="decimal"></label>
 <div><button id="gon" style="background:#0d9488">Розкинути сітку</button><button id="goff" style="background:#57534e">Прибрати сітку</button></div>
 <div id="ginfo" class="mut"></div></div>
@@ -64,7 +64,9 @@ async function gridAct(what){
   if(what==="grid"&&!confirm("Розкинути сітку реальними ордерами на "+$("coin").value+"?"))return;
   const grid={};for(const k of G)grid[k]=$("g_"+k).value.replace(",",".");
   const r=await (await fetch("/api/act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({what,grid,cfg:{coin:$("coin").value}})})).json();
-  if(r.error)alert(r.error);gfilled=false;filled=false;refresh();
+  if(r.error)alert(r.error);
+  else if(what==="grid")gfilled=false;   /* введені значення не скидаю при «Прибрати» чи помилці */
+  refresh();
 }
 $("gon").onclick=()=>gridAct("grid");$("goff").onclick=()=>gridAct("gridoff");$("stop").onclick=()=>act("stop");
 refresh();setInterval(refresh,3000);

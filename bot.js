@@ -5,7 +5,7 @@
 "use strict";
 
 const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1, trail: 0.5 };
-const LIMITS = { usdt: [5, 100], look: [1, 200], trail: [0, 10], take: [0.3, 20], stop: [0.3, 10] };
+const LIMITS = { usdt: [5, 100], look: [0.5, 200], trail: [0, 10], take: [0.3, 20], stop: [0.3, 10] };
 const HARD_GAP = 0.5;        // аварійний ринковий стоп на стільки % далі за лімітний
 const SLIP = 0.2;            // лімітна ціна входу не далі 0.2 % за тригером
 
@@ -30,11 +30,19 @@ function create(host) {
   // рівні пробою: максимум і мінімум за останні CFG.look хвилин
   async function levels(sym) {
     const c = HL[sym];
-    if (c && now() - c.at < 5000 && c.look === CFG.look) return c;
-    const k = (await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: CFG.look + 1 /* попередні хвилини + поточна */ } })).list || [];
-    if (!k.length) return null;
-    return (HL[sym] = { at: now(), look: CFG.look, hh: Math.max(...k.map(x => +x[2])), ll: Math.min(...k.map(x => +x[3])) });
+    if (c && now() - c.at < (CFG.look < 1 ? 2000 : 5000) && c.look === CFG.look) return c;
+    let hi, lo;
+    if (CFG.look < 1) {   // менше хвилини: рівні з угод ринку за останні секунди
+      const t = ((await bx("/v5/market/recent-trade", { query: { category: "linear", symbol: sym, limit: 1000 } })).list || []).filter(x => +x.time >= now() - CFG.look * 60000).map(x => +x.price);
+      hi = t; lo = t;
+    } else {
+      const k = (await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: Math.round(CFG.look) + 1 /* попередні хвилини + поточна */ } })).list || [];
+      hi = k.map(x => +x[2]); lo = k.map(x => +x[3]);
+    }
+    if (!hi.length) return null;
+    return (HL[sym] = { at: now(), look: CFG.look, hh: Math.max(...hi), ll: Math.min(...lo) });
   }
+  if (!lsGet("br.look05", false)) { CFG.look = 0.5; lsSet("br.cfg", CFG); lsSet("br.look05", true); }
   const INST = {}, MODE = {}, LEVSET = {}, ERRAT = {};
   const save = () => { lsSet("br.coins", coins); lsSet("br.open", OPEN); lsSet("br.st2", ST); };
   function log(msg, cls) { LOG.unshift([now(), String(msg), cls || "info"]); LOG.length = Math.min(LOG.length, 150); lsSet("br.log", LOG); host.log && host.log(msg); }

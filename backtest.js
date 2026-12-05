@@ -51,6 +51,7 @@ function grid(candles, tick, usdt) {
 }
 
 function report(candles, tick, cfg) {
+  cfg = Object.assign({}, cfg, { look: Math.max(1, Math.round(cfg.look)) });   // тест тільки по хвилинних свічках
   const rows = grid(candles, tick, cfg.usdt), enough = rows.filter(r => r.train.n >= 20);
   const best = (list) => [...list].sort((a, b) => b.train.pnl - a.train.pnl).slice(0, 5);
   const cur = run(candles, tick, { look: cfg.look, take: cfg.take, stop: cfg.stop, fade: cfg.mode === "fade" });

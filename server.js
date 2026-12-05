@@ -7,7 +7,7 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 8080);
 const PASSWORD = (process.env.UI_PASSWORD || "").trim();
-const DATA_DIR = process.env.DATA_DIR || (fs.existsSync("/data") ? "/data" : path.join(__dirname, "data"));
+const DATA_DIR = process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || (fs.existsSync("/data") ? "/data" : path.join(__dirname, "data"));
 const STORE = path.join(DATA_DIR, "storage.json");
 const ENV = (process.env.BYBIT_ENV || "mainnet").trim().toLowerCase() === "testnet" ? "testnet" : "mainnet";
 const KEY = (process.env.BYBIT_API_KEY || "").trim();

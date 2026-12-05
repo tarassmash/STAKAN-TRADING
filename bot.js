@@ -12,6 +12,10 @@ const EXCL = new Set("BTC,ETH,BNB,XRP,SOL,ADA,DOGE,TRX,LTC,BCH,LINK,DOT,AVAX,XLM
 
 function create(host) {
   const { bx, lsGet, lsSet, keys } = host;
+  // мітка ордерів цього бота; другий такий самий бот на тому ж акаунті має іншу і займає інші монети
+  const TAG = process.env.BOT_TAG || "br";
+  const RE_MINE = new RegExp(`^${TAG}_`), RE_E = new RegExp(`^${TAG}_e`), RE_X = new RegExp(`^${TAG}_x`);
+  const isTwin = (o) => /^(br|gg)_/.test(o.orderLinkId || "") && !RE_MINE.test(o.orderLinkId);
   const now = () => Date.now(), sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const LEV = +process.env.LEVERAGE || 5, MIN_TURN = (+process.env.MIN_TURN_M || 15) * 1e6, TICK_MS = +process.env.TICK_MS || 3000;
   const CFG = Object.assign({}, DEF, lsGet("br.cfg", {}));
@@ -70,12 +74,13 @@ function create(host) {
     const t = await bx("/v5/market/tickers", { query: { category: "linear" } });
     const held = new Set(positions.filter(p => +p.size > 0).map(p => p.symbol));
     const mine = new Set([...Object.keys(OPEN).map(k => k.split("|")[0]), ...coins.filter(c => held.has(c))]);
-    const foreign = new Set([...positions.filter(p => +p.size > 0).map(p => p.symbol), ...orders.filter(o => !/^br_/.test(o.orderLinkId || "")).map(o => o.symbol)].filter(s => !mine.has(s) && !coins.includes(s)));
+    const foreign = new Set([...positions.filter(p => +p.size > 0).map(p => p.symbol), ...orders.filter(o => !RE_MINE.test(o.orderLinkId || "")).map(o => o.symbol)].filter(s => !mine.has(s) && !coins.includes(s)));
+    for (const o of orders) if (isTwin(o) && !mine.has(o.symbol)) foreign.add(o.symbol);
     const rng = (x) => +x.highPrice24h / (+x.lowPrice24h || 1) - 1;
     const best = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= MIN_TURN && !foreign.has(x.symbol) && !EXCL.has(x.symbol.replace(/USDT$/, "")))
       .sort((a, b) => rng(b) - rng(a)).map(x => x.symbol);
     const next = [...mine, ...best.filter(s => !mine.has(s))].slice(0, Math.max(CFG.coins, mine.size));
-    for (const o of orders) if (/^br_e/.test(o.orderLinkId || "") && !next.includes(o.symbol)) await cancel(o.symbol, o.orderId);
+    for (const o of orders) if (RE_E.test(o.orderLinkId || "") && !next.includes(o.symbol)) await cancel(o.symbol, o.orderId);
     if (next.join() !== coins.join()) log(`Монети (${next.length}): ${next.map(short).join(", ")}`);
     coins = next; pickedAt = now(); save();
   }
@@ -83,7 +88,7 @@ function create(host) {
   // тригери: BUY тільки опускається за ціною, SELL тільки піднімається — до сторони, куди йде ціна, ордер не тікає
   async function arm(sym, last, side, mineOrders) {
     const up = side === "Buy", d = up ? 1 : -1, i = await inst(sym);
-    const list = mineOrders.filter(o => o.side === side && !o.reduceOnly && /^br_e/.test(o.orderLinkId || ""));
+    const list = mineOrders.filter(o => o.side === side && !o.reduceOnly && RE_E.test(o.orderLinkId || ""));
     for (const o of list.slice(1)) await cancel(sym, o.orderId);
     const cur = list[0];
     const trig = rnd(last * (1 + d * CFG.entry / 100), i.tick, up);
@@ -91,7 +96,7 @@ function create(host) {
     const sl = rnd(+trig * (1 - d * CFG.stop / 100), i.tick, up);
     if (!cur) {
       await prepare(sym);
-      await post("/v5/order/create", { category: "linear", symbol: sym, side, orderType: "Limit", qty: qtyFor(i, +trig), price, timeInForce: "GTC", triggerPrice: trig, triggerDirection: up ? 1 : 2, triggerBy: "LastPrice", positionIdx: idx(sym, side), stopLoss: sl, slTriggerBy: "LastPrice", orderLinkId: "br_e" + now() + Math.floor(Math.random() * 1e4) });
+      await post("/v5/order/create", { category: "linear", symbol: sym, side, orderType: "Limit", qty: qtyFor(i, +trig), price, timeInForce: "GTC", triggerPrice: trig, triggerDirection: up ? 1 : 2, triggerBy: "LastPrice", positionIdx: idx(sym, side), stopLoss: sl, slTriggerBy: "LastPrice", orderLinkId: TAG + "_e" + now() + Math.floor(Math.random() * 1e4) });
       return trig;
     }
     if (!(+cur.triggerPrice > 0) || cur.orderStatus === "New" || cur.orderStatus === "PartiallyFilled") {   // тригер спрацював, а ліміт не виконався
@@ -108,12 +113,12 @@ function create(host) {
     const side = p.side, up = side === "Buy", d = up ? 1 : -1, i = await inst(sym), avg = +p.avgPrice;
     const sl = rnd(avg * (1 - d * CFG.stop / 100), i.tick, up), tp = rnd(avg * (1 + d * CFG.take / 100), i.tick, up);
     const exitSide = up ? "Sell" : "Buy";
-    const exits = mineOrders.filter(o => o.reduceOnly && o.side === exitSide && /^br_x/.test(o.orderLinkId || ""));
+    const exits = mineOrders.filter(o => o.reduceOnly && o.side === exitSide && RE_X.test(o.orderLinkId || ""));
     const has = +p.stopLoss || 0;
     if (up ? last <= (has || +sl) : last >= (has || +sl)) {   // ціна вже за стопом
       if (!has || now() - (ERRAT["m" + sym + side] || 0) > 10000) {
         ERRAT["m" + sym + side] = now();
-        if (!has) { await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Market", qty: String(p.size), reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: "br_s" + now() }); log(`${short(sym)}: 🛑 ціна за стопом — закриваю ринком`, "err"); }
+        if (!has) { await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Market", qty: String(p.size), reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: TAG + "_s" + now() }); log(`${short(sym)}: 🛑 ціна за стопом — закриваю ринком`, "err"); }
       }
       return { tp: +tp, sl: has || +sl };
     }
@@ -122,7 +127,7 @@ function create(host) {
       catch (e) { if (e.code !== 34040) errLog("s" + sym + side, `${short(sym)}: НЕ вдалося поставити стоп ${sl}: ${e.message}`); }
     }
     for (const o of exits.slice(1)) await cancel(sym, o.orderId);
-    if (!exits[0]) await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Limit", qty: String(p.size), price: tp, timeInForce: "GTC", reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: "br_x" + now() + Math.floor(Math.random() * 1e4) });
+    if (!exits[0]) await post("/v5/order/create", { category: "linear", symbol: sym, side: exitSide, orderType: "Limit", qty: String(p.size), price: tp, timeInForce: "GTC", reduceOnly: true, positionIdx: +p.positionIdx || 0, orderLinkId: TAG + "_x" + now() + Math.floor(Math.random() * 1e4) });
     else if (Math.abs(+exits[0].price - +tp) >= +i.tick / 2 || +exits[0].qty !== +p.size) await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: exits[0].orderId, price: tp, qty: String(p.size) });
     return { tp: +tp, sl: +sl };
   }
@@ -161,8 +166,11 @@ function create(host) {
       for (const sym of syms) {
         try {
           const px = last[sym]; if (!(px > 0)) continue;
-          const mine = orders.filter(o => o.symbol === sym && /^br_/.test(o.orderLinkId || ""));
-          const known = coins.includes(sym) || OPEN[sym + "|Buy"] || OPEN[sym + "|Sell"];
+          const mine = orders.filter(o => o.symbol === sym && RE_MINE.test(o.orderLinkId || ""));
+          const open = OPEN[sym + "|Buy"] || OPEN[sym + "|Sell"];
+          const twin = !open && orders.some(o => o.symbol === sym && isTwin(o));   // монету зайняв другий бот
+          if (twin) coins = coins.filter(c => c !== sym);
+          const known = !twin && (coins.includes(sym) || open);
           const pos = known ? positions.filter(p => p.symbol === sym && +p.size > 0) : [];
           const row = { sym, last: px, up: null, dn: null, pos: [] };
           for (const side of ["Buy", "Sell"]) if (OPEN[sym + "|" + side] && !pos.some(p => p.side === side)) await closed(sym, side);
@@ -173,13 +181,13 @@ function create(host) {
             const m = await manage(sym, p, px, mine);
             row.pos.push({ side: p.side, size: +p.size, avg: +p.avgPrice, upnl: +p.unrealisedPnl || 0, tp: m.tp, sl: m.sl });
           }
-          for (const o of mine) if (o.reduceOnly && /^br_x/.test(o.orderLinkId) && !pos.some(p => p.side !== o.side)) await cancel(sym, o.orderId);
-          if (pos.length || !running || !coins.includes(sym)) { for (const o of mine) if (/^br_e/.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId); }
+          for (const o of mine) if (o.reduceOnly && RE_X.test(o.orderLinkId) && !pos.some(p => p.side !== o.side)) await cancel(sym, o.orderId);
+          if (pos.length || !running || !coins.includes(sym)) { for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId); }
           else { row.up = await arm(sym, px, "Buy", mine); row.dn = await arm(sym, px, "Sell", mine); }
           rows.push(row);
         } catch (e) { errLog(sym, `${short(sym)}: ${e.message}`); }
       }
-      VIEW.rows = rows; VIEW.err = "";
+      save(); VIEW.rows = rows; VIEW.err = "";
     } catch (e) { VIEW.err = e.message; errLog("tick", "Цикл: " + e.message); }
     finally { busy = false; }
   }

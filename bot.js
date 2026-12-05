@@ -101,7 +101,10 @@ function create(host) {
     try { const w = await priv("GET", "/v5/account/wallet-balance", { accountType: "UNIFIED" }); const a = (w.list || [])[0] || {}; EQ = +a.totalEquity || EQ; if (EQ > 0) CFG.usdt = legUsdt(); } catch (e) { /* лишаю старе */ }
   }
   // скан «ось-ось пампить/дампить»: беру ліквідні монети, дивлюсь 5-хв свічки — обсяг останніх 2 свічок проти звичайного (прискорення) + стиснення діапазону перед цим (пружина). Без сплеску обсягу монету не торгую.
-  const SCAN_N = +process.env.SCAN_N || 80, MIN_SPIKE = +process.env.MIN_SPIKE || 1.8;
+  const SCAN_N = +process.env.SCAN_N || 80, MIN_SPIKE = +process.env.MIN_SPIKE || 1.8, MIN_RANGE24 = +process.env.MIN_RANGE24_PCT || 10;
+  // «важкі» монети й токенізовані акції/метали не торгую — вони не дають великих відсотків; можна доповнити змінною EXCLUDE (через кому)
+  const EXCL = new Set(("BTC,ETH,BNB,XRP,SOL,ADA,DOGE,TRX,LTC,BCH,LINK,DOT,AVAX,XLM,HBAR,UNI,AAVE,ATOM,ETC,XMR,TON,SHIB,NEAR,APT,ARB,OP,FIL,INJ,SUI,TAO,HYPE,ZEC,XAU,XAG,NVDA,MSTR,SNDK,NBIS,KORU,SOXL,SOXS,TSLA,AAPL,COIN,MSFT,GOOGL,AMZN,META,SPX,NDX" + (process.env.EXCLUDE ? "," + process.env.EXCLUDE : "")).split(",").map(x => x.trim().toUpperCase()).filter(Boolean));
+  const baseOf = (sym) => sym.replace(/USDT$/, "").replace(/^1000+/, "");
   async function scanHot(list) {
     const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0, out = [];
     for (let k = 0; k < list.length; k += 10) {
@@ -121,7 +124,7 @@ function create(host) {
   async function pickCoins(busy) {
     busy = busy || {};
     const t = await bx("/v5/market/tickers", { query: { category: "linear" } });
-    const cand = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= MIN_TURN && +x.lastPrice > 0).sort((a, b) => +b.turnover24h - +a.turnover24h).slice(0, SCAN_N);
+    const cand = (t.list || []).filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= MIN_TURN && +x.lastPrice > 0 && !EXCL.has(baseOf(x.symbol)) && (+x.highPrice24h / (+x.lowPrice24h || 1) - 1) * 100 >= MIN_RANGE24).sort((a, b) => +b.turnover24h - +a.turnover24h).slice(0, SCAN_N);   // тільки ті, що за добу ходять ≥ MIN_RANGE24 %
     if (!cand.length) return false;
     const hot = (await scanHot(cand)).filter(h => h.spike >= MIN_SPIKE).sort((a, b) => b.score - a.score);
     const N = nCoins(), old = SYMS(), keep = old.filter(sy => busy[sy]).slice(0, N);   // монети з відкритими ногами не міняю

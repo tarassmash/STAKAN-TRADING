@@ -238,7 +238,7 @@ function create(host) {
               const used = leg.size * leg.avg, sz = sizesFor(i), filled = Math.max(1, filledOfS(used, sz)), nxt = sz[filled] || 0, ref = ENTRYPX[key] || leg.avg;   // used — номінал позиції; filled — скільки частин набрано
               const canAdd = running && !paused && filled >= 1 && filled < TRANCHES && used + nxt <= posCap(i) * 1.05, lvl = filled >= 2 ? ADD2 : ADD_PCT;   // 1-й добір на ADD_PCT %, «крайній» на ADD2_PCT % від входу
               const adds = entries[S].filter(o => /^an_a/.test(o.orderLinkId || "")), edge = L ? bid[sym] : ask[sym];
-              const at = rnd(L ? Math.min(ref * (1 - lvl / 100), edge || 1e18) : Math.max(ref * (1 + lvl / 100), edge || 0), i.tick, L ? "down" : "up");
+              const at = rnd(L ? Math.min(ref * (1 - lvl / 100), (edge || 1e18) * 0.9995) : Math.max(ref * (1 + lvl / 100), (edge || 0) * 1.0005), i.tick, L ? "down" : "up");   // запас 0.05% від краю стакана: на швидкому русі застаріла ціна не перетинає книгу і PostOnly не відхиляється
               for (const o of trigs[S]) await cancel(sym, o.orderId);
               for (let k = canAdd ? 1 : 0; k < adds.length; k++) await cancel(sym, adds[k].orderId);
               if (canAdd && !adds.length && edge > 0) {

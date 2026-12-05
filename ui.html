@@ -100,6 +100,7 @@ document.querySelectorAll(".md").forEach(b => { b.onclick = async () => {
   const r = await fetch("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ what: "mode", mode: md }) }).then(r => r.json()).catch(() => ({ error: "немає зв'язку з сервером" }));
   if (r.error) alert(r.error); else if (r.text) toast(r.text); await load();
 }; });
+function setH(el, h) { if (!el || el._h === h) return; const t = el.scrollTop, l = el.scrollLeft; el.innerHTML = h; el._h = h; el.scrollTop = t; el.scrollLeft = l; }   // оновлюю лише при зміні вмісту і зберігаю позицію скролу
 function render() {
   if (!S) return; const B = S.bot, c = B.cfg;
   document.querySelectorAll(".mb:not(.md)").forEach(b => b.classList.toggle("on", +b.dataset.m === (+B.mult || 1))); document.querySelectorAll(".md").forEach(b => b.classList.toggle("on", b.dataset.md === (B.mode || "both"))); if ($("multInfo")) $("multInfo").textContent = "стеля ~" + (B.posCap || "—") + " USDT номіналу на монету";
@@ -107,8 +108,8 @@ function render() {
   $("runBadge").textContent = B.running ? "ПРАЦЮЄ 24/7" : "СТОП"; $("runBadge").className = "badge" + (B.running ? " on" : "");
   $("go").textContent = B.running ? "■ ЗУПИНИТИ" : "▶ ЗАПУСТИТИ"; $("go").className = "btn" + (B.running ? " stop" : "");
   const P = B.pnl, m = (v) => (v >= 0 ? "+" : "") + (+v || 0).toFixed(2), cl = (v) => v > 0 ? "up" : v < 0 ? "dn" : "";
-  $("stats").innerHTML = `<span>монета <b>${esc((c.sym || "авто").replace(/USDT$/, ""))}</b></span><span>баланс <b>${S.acc.equity != null ? (+S.acc.equity).toFixed(2) : "—"}</b> USDT</span><span>зароблено <b class="${cl(P.realized)}">${m(P.realized)}</b></span><span>відкриті <b class="${cl(P.unreal)}">${m(P.unreal)}</b></span><span>разом <b class="${cl(P.total)}">${m(P.total)}</b></span><span>тейків <b>${P.closed}</b></span>` + (B.err ? `<span class="dn">${esc(B.err)}</span>` : "");
-  $("log").innerHTML = B.log.map(([t, m2, k]) => `<div class="${esc(k)}">[${new Date(t).toLocaleTimeString("uk-UA")}] ${esc(m2)}</div>`).join("");
+  setH($("stats"), `<span>монета <b>${esc((c.sym || "авто").replace(/USDT$/, ""))}</b></span><span>баланс <b>${S.acc.equity != null ? (+S.acc.equity).toFixed(2) : "—"}</b> USDT</span><span>зароблено <b class="${cl(P.realized)}">${m(P.realized)}</b></span><span>відкриті <b class="${cl(P.unreal)}">${m(P.unreal)}</b></span><span>разом <b class="${cl(P.total)}">${m(P.total)}</b></span><span>тейків <b>${P.closed}</b></span>` + (B.err ? `<span class="dn">${esc(B.err)}</span>` : ""));
+  setH($("log"), B.log.map(([t, m2, k]) => `<div class="${esc(k)}">[${new Date(t).toLocaleTimeString("uk-UA")}] ${esc(m2)}</div>`).join(""));
 }
 async function load() { try { S = await fetch("/api/state", { cache: "no-store" }).then(r => r.json()); window.S = S; render(); } catch (e) { /* наступного разу */ } }
 load(); setInterval(load, 2000);
@@ -206,7 +207,7 @@ load(); setInterval(load, 2000);
     }
     const yl = y(last), upc = vis[vis.length - 1].c >= vis[vis.length - 1].o; ctx.strokeStyle = "#eaecef"; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(0, yl); ctx.lineTo(cw, yl); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = upc ? "#0ecb81" : "#f6465d"; ctx.fillRect(cw, yl - 8, PR, 16); ctx.fillStyle = "#000"; ctx.fillText(fx(last, 6), cw + 4, yl);
-    $("cLegend").innerHTML = '<span style="color:#0ecb81">▬ BUY заявка</span> · <span style="color:#f6465d">▬ SELL заявка</span> · <span style="color:#f0b90b">▬ вход</span> · <span style="color:#a855f7">▬ лимит выхода / микро-тейк</span> · <span style="color:#2dd4bf">▬ трейлинг</span> · свеча ' + tf + ' с, объём внизу';
+    setH($("cLegend"), '<span style="color:#0ecb81">▬ BUY заявка</span> · <span style="color:#f6465d">▬ SELL заявка</span> · <span style="color:#f0b90b">▬ вход</span> · <span style="color:#a855f7">▬ лимит выхода / микро-тейк</span> · <span style="color:#2dd4bf">▬ трейлинг</span> · свеча ' + tf + ' с, объём внизу');
   }
   function panels() {
     const S = window.S, last = C.length ? C[C.length - 1].c : null;
@@ -215,10 +216,10 @@ load(); setInterval(load, 2000);
     $("cCh").textContent = ch == null ? "" : (ch >= 0 ? "+" : "") + ch.toFixed(2) + "% 24ч"; $("cCh").className = ch == null ? "mut" : ch >= 0 ? "up" : "dn";
     const bid = T.bid1Price || [...BOOK.b.keys()].sort((a, b) => b - a)[0], ask = T.ask1Price || [...BOOK.a.keys()].sort((a, b) => a - b)[0];
     const sp = bid && ask ? (ask / bid - 1) * 100 : null;
-    if ($("cStats")) $("cStats").innerHTML = `<span>макс 24ч <b>${fx(T.highPrice24h)}</b></span><span>мин 24ч <b>${fx(T.lowPrice24h)}</b></span><span>оборот <b>${T.turnover24h ? (T.turnover24h / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
+    if ($("cStats")) setH($("cStats"), `<span>макс 24ч <b>${fx(T.highPrice24h)}</b></span><span>мин 24ч <b>${fx(T.lowPrice24h)}</b></span><span>оборот <b>${T.turnover24h ? (T.turnover24h / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
       + `<span>фандинг <b>${T.fundingRate != null && T.fundingRate !== "" ? (T.fundingRate * 100).toFixed(4) + "%" : "—"}</b></span><span>OI <b>${T.openInterestValue ? (T.openInterestValue / 1e6).toFixed(1) + " M$" : "—"}</b></span>`
-      + `<span>mark <b>${fx(T.markPrice)}</b></span><span>спред <b>${sp == null ? "—" : sp.toFixed(3) + "%"}</b></span>`;
-    if ($("cTape")) $("cTape").innerHTML = TR.slice(-40).reverse().map(x => `<tr><td class="mut">${new Date(x.ts).toLocaleTimeString("ru-RU")}</td><td class="${x.side === "Buy" ? "up" : "dn"}">${x.px}</td><td>${x.qty}</td></tr>`).join("");
+      + `<span>mark <b>${fx(T.markPrice)}</b></span><span>спред <b>${sp == null ? "—" : sp.toFixed(3) + "%"}</b></span>`);
+    if ($("cTape")) setH($("cTape"), TR.slice(-40).reverse().map(x => `<tr><td class="mut">${new Date(x.ts).toLocaleTimeString("ru-RU")}</td><td class="${x.side === "Buy" ? "up" : "dn"}">${x.px}</td><td>${x.qty}</td></tr>`).join(""));
     const r = S && S.bot && S.bot.rows.find(x => x.sym === sym), o = [];
     if (r) {
       if (r.up) o.push(`<tr><td class="up">BUY заявка (триггер)</td><td>${fx(r.up)}</td><td class="mut">${last ? ((r.up / last - 1) * 100).toFixed(2) + "%" : ""}</td></tr>`);
@@ -230,7 +231,7 @@ load(); setInterval(load, 2000);
         if (p.lock) o.push(`<tr><td class="mut">Мин. выход (плюс)</td><td>${fx(p.lock)}</td><td></td></tr>`);
       }
     }
-    $("cOrd").innerHTML = o.length ? o.join("") : '<tr><td class="mut">нет активных ордеров по этой монете</td></tr>';
+    setH($("cOrd"), o.length ? o.join("") : '<tr><td class="mut">нет активных ордеров по этой монете</td></tr>');
     const on = Date.now() - alive < 5000; $("cLive").textContent = on ? "LIVE · WS" : "нет связи"; $("cLive").className = "badge" + (on ? " on" : "");
   }
   function pickSym() {

@@ -8,7 +8,7 @@
 "use strict";
 
 // ГОТОВІ ПАРАМЕТРИ (змінюються тільки змінними на Railway): крок і тейк 1 %, плече 3, залог на ногу = 10 % балансу, монета — найрухливіша зі списку.
-const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 5, ANCHOR = +process.env.ANCHOR_PCT || 1, FOLLOW = +process.env.ANCHOR_FOLLOW_PCT || 0.15, ESLIP = +process.env.ENTRY_SLIP_PCT || 0.1, TAKE_FAR = +process.env.TAKE_FAR_PCT || 3, ADD_PCT = +process.env.ADD_PCT || 1, REC_PCT = +process.env.RECOVER_TAKE_PCT || 0.25, ARM = +process.env.BE_ARM_PCT || 0.5, TRAIL_R = +process.env.TRAIL_RATIO || 0.25, MIN_PLUS = +process.env.MIN_PLUS_PCT || 0.15, MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
+const TOTAL_PCT = +process.env.TOTAL_PCT || 90, NMAX = +process.env.NCOINS || 5, ANCHOR = +process.env.ANCHOR_PCT || 1, FOLLOW = +process.env.ANCHOR_FOLLOW_PCT || 0.15, ESLIP = +process.env.ENTRY_SLIP_PCT || 0.1, TAKE_FAR = +process.env.TAKE_FAR_PCT || 3, ADD_PCT = +process.env.ADD_PCT || 1, REC_PCT = +process.env.RECOVER_TAKE_PCT || 0.25, ARM = +process.env.BE_ARM_PCT || 0.3, TRAIL_R = +process.env.TRAIL_RATIO || 0.25, MIN_PLUS = +process.env.MIN_PLUS_PCT || 0.15, MIN_LEG_NOT = +process.env.MIN_LEG_USDT || 6;   // 90 % депозиту порівну на всі монети; нога не менше ~6 USDT номіналу
 const STEP = +process.env.STEP_PCT || 0.5, LEV = +process.env.LEVERAGE || 3, USDT_PCT = +process.env.USDT_PCT || 10, MIN_TURN = (+process.env.MIN_TURN_M || 30) * 1e6, REPICK_MIN = +process.env.REPICK_MIN || 15;
 const DEF = { sym: "", step: STEP, usdt: 5, lev: LEV };
 const SLIP = 0.2;   // лімітна ціна входу не далі 0.2 % за тригером
@@ -133,7 +133,7 @@ function create(host) {
     return m ? m.v : STEP;
   }
   let paused = false;
-  const PEAK = {}, EXITING = {};
+  const PEAK = {}, EXITING = {}, HP = {}, HD = {}, HALF_ON = process.env.HALF_TAKE !== "0", HALF_PCT = +process.env.HALF_PCT || 1, HALF_FRAC = +process.env.HALF_FRAC || 0.5;
   // трейлінг-тейк: далекий ліміт (TAKE_FAR %), а коли рух дав ≥ ARM % і ціна відкотилась на TRAIL_R від піку — виходжу лімітом по краю стакана, але тільки в плюс (≥ MIN_PLUS %)
   function exitPx(key, leg, L, d, i, sym, bidPx, askPx, rec) {
     if (rec) return rnd(leg.avg * (1 + d * REC_PCT / 100), i.tick, L ? "up" : "down");   // після добору проти руху — швидкий вихід у плюс від середньої
@@ -203,7 +203,7 @@ function create(host) {
         for (const S of ["Buy", "Sell"]) {
           const L = S === "Buy", d = L ? 1 : -1, leg = legs[S], key = sym + "|" + S;
           if (leg) {
-            if (!prev || !prev[S]) { LEGSTEP[key] = step; lsSet("an.legstep", LEGSTEP); delete PEAK[key]; delete EXITING[key]; ENTRYPX[key] = leg.avg; log(mine ? `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ПРОБІЙ ${leg.size} @ ${fmt(leg.avg)} · трейлінг-тейк (старт +${ARM}%, відкат ${TRAIL_R * 100}% від піку, мін. плюс +${MIN_PLUS}%)` : `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ${leg.size} @ ${fmt(leg.avg)} · тейк +${step}% @ ${fmt(leg.avg * (1 + d * step / 100))}`, "ok"); }
+            if (!prev || !prev[S]) { LEGSTEP[key] = step; lsSet("an.legstep", LEGSTEP); delete PEAK[key]; delete EXITING[key]; delete HP[key]; delete HD[key]; ENTRYPX[key] = leg.avg; log(mine ? `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ПРОБІЙ ${leg.size} @ ${fmt(leg.avg)} · трейлінг-тейк (старт +${ARM}%, відкат ${TRAIL_R * 100}% від піку, мін. плюс +${MIN_PLUS}%)` : `${short(sym)}: ${L ? "🟢 лонг" : "🔴 шорт"} ${leg.size} @ ${fmt(leg.avg)} · тейк +${step}% @ ${fmt(leg.avg * (1 + d * step / 100))}`, "ok"); }
             for (const o of entries[S]) if (!(mine && /^an_a/.test(o.orderLinkId || ""))) await cancel(sym, o.orderId);   // нога є — другу заявку входу знімаю (добір лишаю)
             const st = LEGSTEP[key] || step, price = mine ? exitPx(key, leg, L, d, i, sym, bid[sym], ask[sym], filledOfS(leg.size * leg.avg, sizesFor(i)) >= 2) : rnd(leg.avg * (1 + d * st / 100), i.tick, L ? "up" : "down"), ex = exits[S];
             if (mine) {   // добір ПРОТИ руху: PostOnly-лімітка на ADD_PCT % гірше за вхід (знижує середню → вихід у плюс швидший); частин ≤ TRANCHES, номінал ≤ MAX_POS
@@ -218,12 +218,26 @@ function create(host) {
                 catch (e) { errLog(c, "a" + S, `${short(sym)}: добір @ ${at}: ${e.message}`); }
               } else if (canAdd && adds.length && Math.abs(+adds[0].price - +at) >= +i.tick * 2 && +at !== +adds[0].price && !(L ? +at > +adds[0].price : +at < +adds[0].price)) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: adds[0].orderId, price: at }); } catch (e) { /* виконався */ } }
             }
-            for (let k = 1; k < ex.length; k++) await cancel(sym, ex[k].orderId);   // зайві виходи
-            if (!ex.length) {
-              try { await post("/v5/order/create", { category: "linear", symbol: sym, side: L ? "Sell" : "Buy", orderType: "Limit", qty: String(leg.size), price, timeInForce: "GTC", reduceOnly: true, positionIdx: leg.idx, orderLinkId: "an_x" + now() + Math.floor(Math.random() * 1e4) }); }
+            // виходи: (1) половина позиції — фіксований maker-тейк HALF_PCT % заздалегідь (дрібні рухи гарантовано в плюс); (2) решта — трейлінг/швидкий вихід
+            const isH = (o) => /^an_h/.test(o.orderLinkId || ""), exH = ex.filter(isH), exT = ex.filter(o => !isH(o));
+            const rec = mine && filledOfS(leg.size * leg.avg, sizesFor(i)) >= 2;   // після добору проти руху — один швидкий вихід на весь обсяг
+            if (mine) { if (exH.length) HP[key] = true; else if (HP[key]) HD[key] = true; }
+            let hq = 0;
+            if (mine && HALF_ON && !rec && !HD[key]) { hq = exH.length ? +exH[0].qty : +rnd(leg.size * HALF_FRAC, i.step, "down"); if (!(hq >= i.minQty) || leg.size - hq < i.minQty - 1e-12) hq = 0; }
+            for (const o of exH) if (!hq) await cancel(sym, o.orderId);
+            for (let k = 1; k < exH.length; k++) await cancel(sym, exH[k].orderId);
+            if (hq) {
+              const ph = rnd(leg.avg * (1 + d * HALF_PCT / 100), i.tick, L ? "up" : "down");
+              if (!exH.length) { try { await post("/v5/order/create", { category: "linear", symbol: sym, side: L ? "Sell" : "Buy", orderType: "Limit", qty: String(hq), price: ph, timeInForce: "GTC", reduceOnly: true, positionIdx: leg.idx, orderLinkId: "an_h" + now() + Math.floor(Math.random() * 1e4) }); HP[key] = true; } catch (e) { errLog(c, "h" + S, `${short(sym)}: половинний тейк @ ${ph}: ${e.message}`); hq = 0; } }
+              else if (Math.abs(+exH[0].price - +ph) >= +i.tick / 2) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: exH[0].orderId, price: ph }); } catch (e) { /* виконалась */ } }
+            }
+            const tq = +rnd(Math.max(0, leg.size - hq), i.step, "down") || leg.size;   // решта (якщо половина виконалась — leg.size вже менший)
+            for (let k = 1; k < exT.length; k++) await cancel(sym, exT[k].orderId);   // зайві виходи
+            if (!exT.length) {
+              try { await post("/v5/order/create", { category: "linear", symbol: sym, side: L ? "Sell" : "Buy", orderType: "Limit", qty: String(tq), price, timeInForce: "GTC", reduceOnly: true, positionIdx: leg.idx, orderLinkId: "an_x" + now() + Math.floor(Math.random() * 1e4) }); }
               catch (e) { if (e.code !== 110017) errLog(c, "x" + S, `${short(sym)}: лімітка тейка: ${e.message}`); }
-            } else if (Math.abs(+ex[0].price - +price) >= +i.tick / 2 || Math.abs(+ex[0].qty - leg.size) > 1e-9) {
-              try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: ex[0].orderId, price, qty: String(leg.size) }); } catch (e) { /* виконалась */ }
+            } else if (Math.abs(+exT[0].price - +price) >= +i.tick / 2 || Math.abs(+exT[0].qty - tq) > 1e-9) {
+              try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: exT[0].orderId, price, qty: String(tq) }); } catch (e) { /* виконалась */ }
             }
           } else {
             if (prev && prev[S] && mine) { log(`${short(sym)}: ✅ ${L ? "лонг" : "шорт"} закрито в плюс — ставлю пробійні тригери знову`, "ok"); refreshPnl(true); }

@@ -1,9 +1,11 @@
 // Нейтральна сітка мікротейків на одній монеті (Hedge): лімітки BUY нижче ціни (лонг), SELL вище (шорт).
 // Виконався рівень — ставиться тейк на крок; тейк виконався — рівень виставляється знову.
+// Трейлінг сітки: коли на боці немає відкритих рівнів, а ціна відійшла на 2+ кроки, заявки цього боку
+// (і його стоп) підтягуються за ціною. Від ціни не відсуваються ніколи.
 // За краєм сітки стоп: усе знімається й закривається, сітка вимикається. Ордери з міткою gr_.
 "use strict";
-const DEF = { levels: 5, step: 0.4, usdt: 5, stop: 1 };
-const LIMITS = { levels: [1, 15], step: [0.15, 5], usdt: [5, 200], stop: [0.3, 10] };
+const DEF = { levels: 5, step: 0.4, usdt: 5, stop: 1, follow: 1 };
+const LIMITS = { levels: [1, 15], step: [0.15, 5], usdt: [5, 200], stop: [0.3, 10], follow: [0, 1] };
 const FEE = 0.02;   // % мейкера за сторону
 
 function create(h) {
@@ -23,6 +25,39 @@ function create(h) {
     CFG.levels = Math.round(CFG.levels); lsSet("gr.cfg", CFG);
   }
 
+  function qtyAt(i, price) {
+    let qty = +rnd(((G && G.usdt) || CFG.usdt) / +price, i.step);
+    if (qty < i.minQty) qty = i.minQty;
+    if (qty * +price < i.minNot) qty = +rnd(i.minNot * 1.02 / +price, i.step, true);
+    return String(qty);
+  }
+
+  // Трейлінг: підтягую порожній бік сітки за ціною (amend, щоб не загубити виконання)
+  async function follow(i, last, orders, positions) {
+    const sym = G.sym, step = G.step / 100;
+    for (const side of ["Buy", "Sell"]) {
+      const buy = side === "Buy", d = buy ? 1 : -1;
+      const Ls = G.levels.filter(L => L.side === side).sort((a, b) => d * (+b.price - +a.price));
+      if (positions.some(p => p.side === side) || Ls.some(L => L.state === "take")) continue;
+      if (orders.some(o => o.side === side && /^gr_e/.test(o.orderLinkId || "") && +o.cumExecQty > 0)) continue;
+      if (d * (last - +Ls[0].price) / last < 2 * step) continue;
+      let moved = 0;
+      for (let k = 0; k < Ls.length; k++) {
+        const L = Ls[k], price = rnd(last * (1 - d * (k + 1) * step), i.tick, !buy), qty = qtyAt(i, price);
+        if (L.link) {
+          try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderLinkId: L.link, price, qty }); }
+          catch (e) { errLog("gram" + e.code, `СІТКА: не вдалося зсунути рівень: ${e.message}`); break; }
+        }
+        L.price = price; L.qty = qty; moved++; save();
+      }
+      if (moved === Ls.length) {
+        const edge = +Ls[Ls.length - 1].price * (1 - d * G.stop / 100);
+        G[buy ? "stopLong" : "stopShort"] = rnd(edge, i.tick, !buy);
+        G.shifts = (G.shifts || 0) + 1; save();
+      }
+    }
+  }
+
   async function start(sym, cfg) {
     if (G) throw new Error("Сітка вже стоїть на " + short(G.sym) + ". Спочатку «Прибрати сітку» і дочекайтесь тейків");
     setCfg(cfg);
@@ -35,15 +70,12 @@ function create(h) {
     const mid = await quote(sym), levels = [];
     for (let n = 1; n <= CFG.levels; n++) for (const side of ["Buy", "Sell"]) {
       const d = side === "Buy" ? 1 : -1, price = rnd(mid * (1 - d * n * CFG.step / 100), i.tick, d < 0);
-      let qty = +rnd(CFG.usdt / +price, i.step);
-      if (qty < i.minQty) qty = i.minQty;
-      if (qty * +price < i.minNot) qty = +rnd(i.minNot * 1.02 / +price, i.step, true);
-      levels.push({ side, price, qty: String(qty), state: "wait", link: "" });
+      levels.push({ side, price, qty: qtyAt(i, price), state: "wait", link: "" });
     }
     const edge = (CFG.levels * CFG.step + CFG.stop) / 100;
-    G = { sym, mid, levels, stopLong: rnd(mid * (1 - edge), i.tick), stopShort: rnd(mid * (1 + edge), i.tick, true), step: CFG.step, active: true, takes: 0, profit: 0, at: now() };
+    G = { sym, mid, levels, stopLong: rnd(mid * (1 - edge), i.tick), stopShort: rnd(mid * (1 + edge), i.tick, true), step: CFG.step, stop: CFG.stop, usdt: CFG.usdt, follow: !!CFG.follow, shifts: 0, active: true, takes: 0, profit: 0, at: now() };
     save();
-    log(`СІТКА ${short(sym)}: ${CFG.levels}+${CFG.levels} рівнів · крок/тейк ${CFG.step}% · ${CFG.usdt} USDT на рівень · стоп ${G.stopLong} / ${G.stopShort}`, "ok");
+    log(`СІТКА ${short(sym)}: ${CFG.levels}+${CFG.levels} рівнів · крок/тейк ${CFG.step}% · ${CFG.usdt} USDT на рівень · стоп ${G.stopLong} / ${G.stopShort}${G.follow ? " · трейлінг" : ""}`, "ok");
   }
 
   async function off() {
@@ -72,7 +104,8 @@ function create(h) {
     if (busy || !G) return; busy = true;
     try {
       const sym = G.sym, i = await inst(sym), last = await quote(sym);
-      const open = new Set((await openOrders(sym)).filter(o => /^(New|PartiallyFilled)$/.test(o.orderStatus || "New")).map(o => o.orderLinkId));
+      const orders = await openOrders(sym);
+      const open = new Set(orders.filter(o => /^(New|PartiallyFilled)$/.test(o.orderStatus || "New")).map(o => o.orderLinkId));
       const positions = ((await priv("GET", "/v5/position/list", { category: "linear", symbol: sym })).list || []).filter(p => +p.size > 0);
       await prepare(sym);
       if (last <= +G.stopLong || last >= +G.stopShort) return await halt(positions);
@@ -115,13 +148,14 @@ function create(h) {
           L.link = body.orderLinkId; L.sent = now(); if (L.state === "wait") L.state = "entry"; save();
         } catch (e) { errLog("gr" + e.code, `СІТКА: ${e.message}`); }
       }
+      if (G.active && G.follow) await follow(i, last, orders, positions);
       if (!G.active && !G.levels.some(L => L.state === "take")) { log(`СІТКА ${short(sym)}: прибрана (тейків ${G.takes}, ≈${G.profit.toFixed(3)} USDT)`, "ok"); G = null; }
       save();
     } catch (e) { errLog("grid", "СІТКА: " + e.message); }
     finally { busy = false; }
   }
 
-  const view = () => ({ cfg: CFG, on: !!G, active: !!(G && G.active), sym: G ? G.sym : "", takes: G ? G.takes : 0, profit: G ? +G.profit.toFixed(4) : 0, filled: G ? G.levels.filter(L => L.state === "take").length : 0, stopLong: G && G.stopLong, stopShort: G && G.stopShort });
+  const view = () => ({ cfg: CFG, on: !!G, active: !!(G && G.active), sym: G ? G.sym : "", takes: G ? G.takes : 0, follow: !!(G && G.follow), shifts: G ? G.shifts || 0 : 0, profit: G ? +G.profit.toFixed(4) : 0, filled: G ? G.levels.filter(L => L.state === "take").length : 0, stopLong: G && G.stopLong, stopShort: G && G.stopShort });
   return { start, off, tick, view, sym: () => (G ? G.sym : "") };
 }
 module.exports = { create };

@@ -4,8 +4,8 @@
 // Жодних доборів, фільтрів, хеджів і розвантажень.
 "use strict";
 
-const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1, trail: 0.5 };
-const LIMITS = { usdt: [5, 100], look: [0.5, 200], trail: [0, 10], take: [0.3, 20], stop: [0.3, 10] };
+const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1, trail: 0.5, add: 0.3 };
+const LIMITS = { usdt: [5, 100], look: [0.5, 200], trail: [0, 10], take: [0.3, 20], stop: [0.3, 10], add: [0, 10] };
 const HARD_GAP = 0.5;        // аварійний ринковий стоп на стільки % далі за лімітний
 const SLIP = 0.2;            // лімітна ціна входу не далі 0.2 % за тригером
 
@@ -151,7 +151,7 @@ function create(host) {
     return { n, wins: W.length, winrate: n ? +(W.length / n * 100).toFixed(1) : 0, net: +sum(L).toFixed(4), fees: +L.reduce((a, t) => a + (t.fees || 0), 0).toFixed(4),
       avgWin: W.length ? +(gw / W.length).toFixed(4) : 0, avgLoss: Ls.length ? +(-gl / Ls.length).toFixed(4) : 0, pf: gl ? +(gw / gl).toFixed(2) : (gw ? 999 : 0),
       expect: n ? +(sum(L) / n).toFixed(4) : 0, best: n ? Math.max(...L.map(t => t.pnl)) : 0, worst: n ? Math.min(...L.map(t => t.pnl)) : 0, maxDD: +dd.toFixed(4), maxLossStreak: maxStreak,
-      avgSec: n ? Math.round(L.reduce((a, t) => a + (t.t1 - t.t0), 0) / n / 1000) : 0, bySide: grp(t => t.side === "Buy" ? "лонг" : "шорт"), byWhy: grp(t => t.why), byMode: grp(t => t.mode === "st" ? "Supertrend" : "пробій") };
+      avgSec: n ? Math.round(L.reduce((a, t) => a + (t.t1 - t.t0), 0) / n / 1000) : 0, bySide: grp(t => t.side === "Buy" ? "лонг" : "шорт"), byWhy: grp(t => t.why), byMode: grp(t => t.mode === "st" ? "Supertrend" : "пробій"), byAdd: grp(t => t.added ? "з добором" : "без добору") };
   }
   async function resetStats() { TR.length = 0; lsSet("br.trades", TR); return "Статистику скинуто"; }
 
@@ -213,7 +213,7 @@ function create(host) {
       if (rows.length) { pnl = rows.reduce((a, x) => a + +x.closedPnl, 0); exit = +rows[0].avgExitPrice || null; fees = rows.reduce((a, x) => a + (+x.openFee || 0) + (+x.closeFee || 0), 0); }
     } catch (e) { /* без суми */ }
     const o = OPEN[sym + "|" + side] || {};
-    TR.push({ sym, side, t0: o.at || now(), t1: now(), entry: o.entry || null, exit, size: o.size || null, pnl: pnl == null ? null : +pnl.toFixed(4), fees: +fees.toFixed(4), why: o.why || "тейк", mode: o.mode || "break" });
+    TR.push({ sym, side, t0: o.at || now(), t1: now(), entry: o.entry || null, exit, size: o.size || null, pnl: pnl == null ? null : +pnl.toFixed(4), fees: +fees.toFixed(4), why: o.why || "тейк", mode: o.mode || "break", added: !!o.added });
     if (TR.length > 500) TR.splice(0, TR.length - 500);
     lsSet("br.trades", TR);
     if (pnl != null) { ST.realized = +(ST.realized + pnl).toFixed(4); if (pnl >= 0) ST.wins++; else ST.losses++; }
@@ -252,11 +252,24 @@ function create(host) {
           for (const side of ["Buy", "Sell"]) if (OPEN[sym + "|" + side] && !pos.some(p => p.side === side)) await closed(sym, side);
           for (const p of pos) {
             const key = sym + "|" + p.side;
-            if (!OPEN[key]) { OPEN[key] = { at: now(), entry: +p.avgPrice, size: +p.size, mode: CFG.entry === "st" ? "st" : "break" }; save(); log(`${short(sym)}: ${p.side === "Buy" ? "🟢 лонг" : "🔴 шорт"} ${p.size} @ ${+p.avgPrice} · тейк +${CFG.take}% · стоп −${CFG.stop}%`, "ok"); }
+            if (!OPEN[key]) { OPEN[key] = { at: now(), entry: +p.avgPrice, size: +p.size, base: +p.size, mode: CFG.entry === "st" ? "st" : "break" }; save(); log(`${short(sym)}: ${p.side === "Buy" ? "🟢 лонг" : "🔴 шорт"} ${p.size} @ ${+p.avgPrice} · тейк +${CFG.take}% · стоп −${CFG.stop}%`, "ok"); }
             MODE[sym] = +p.positionIdx > 0;
             if (CFG.entry === "st" && !STOPPING[key]) {   // Supertrend розвернувся проти позиції — виходжу
               const sd = await superDir(sym);
               if (sd && sd !== (p.side === "Buy" ? 1 : -1)) { STOPPING[key] = true; OPEN[key].why = "розворот ST"; log(`${short(sym)}: 🔄 Supertrend розвернувся — виходжу лімітом`, "ok"); }
+            }
+            if (CFG.entry === "st" && CFG.add > 0 && !OPEN[key].added && !STOPPING[key]) {   // один добір ×2 при відкаті проти позиції, поки Supertrend ще в бік позиції
+              const sd = await superDir(sym), buy = p.side === "Buy", ref = OPEN[key].entry || +p.avgPrice;
+              if (sd === (buy ? 1 : -1) && (buy ? px <= ref * (1 - CFG.add / 100) : px >= ref * (1 + CFG.add / 100))) {
+                OPEN[key].added = true; save();
+                try {
+                  const i = await inst(sym), q = quote[sym] || {}, raw = buy ? q.bid : q.ask, qty = rnd(2 * (OPEN[key].base || +p.size), i.step);
+                  if (raw > 0 && +qty >= +i.minQty) {
+                    await post("/v5/order/create", { category: "linear", symbol: sym, side: p.side, orderType: "Limit", qty: String(qty), price: rnd(raw, i.tick, !buy), timeInForce: "PostOnly", positionIdx: idx(sym, p.side), orderLinkId: TAG + "_e" + now() + Math.floor(Math.random() * 1e4) });
+                    OPEN[key].addAt = now(); log(`${short(sym)}: ➕ відкат ${CFG.add}% проти тренду — добір ×2 (${qty})`, "ok");
+                  }
+                } catch (e) { log(`${short(sym)}: добір не вдався: ${e.message}`, "err"); }
+              }
             }
             const m = await manage(sym, p, px, mine, quote[sym] || {});
             row.pos.push({ side: p.side, size: +p.size, avg: +p.avgPrice, upnl: +p.unrealisedPnl || 0, tp: m.tp, sl: m.sl });
@@ -267,7 +280,7 @@ function create(host) {
               if (!RE_E.test(o.orderLinkId) || o.reduceOnly) continue;
               /* позиція ще добирається: частково виконану заявку входу лишаю до 90 с, а в режимі Supertrend тягну за ціною */
               const key = sym + "|" + o.side, p = pos.find(x => x.side === o.side), fill = /^(New|PartiallyFilled)$/.test(o.orderStatus || "");
-              if (running && p && fill && !STOPPING[key] && OPEN[key] && now() - OPEN[key].at < 90000) {
+              if (running && p && fill && !STOPPING[key] && OPEN[key] && (now() - OPEN[key].at < 90000 || (OPEN[key].addAt && now() - OPEN[key].addAt < 90000))) {
                 const q = quote[sym] || {}, raw = o.side === "Buy" ? q.bid : q.ask, i = await inst(sym);
                 if (CFG.entry === "st" && raw > 0) {
                   const price = rnd(raw, i.tick, o.side === "Sell");

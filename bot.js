@@ -420,9 +420,15 @@ function create(host) {
     for (const o of orders) {
       if (o.reduceOnly && !RE_X.test(o.orderLinkId || "")) continue;   // стоп біржі беру з позиції
       const trig = +o.triggerPrice || 0, buy = o.side === "Buy";
-      lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : (buy ? "BUY" : "SELL") + (trig ? " STOP" : " LIMIT") });
+      const addOrd = !o.reduceOnly && OPEN[sym + "|" + o.side] && OPEN[sym + "|" + o.side].added;   // заявка входу при відкритій позиції з добором
+      lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : addOrd ? "ДОБІР ×2" : (buy ? "BUY" : "SELL") + (trig ? " STOP" : " LIMIT") });
     }
     for (const x of (p.list || []).filter(x => +x.size > 0)) {
+      const ok = OPEN[sym + "|" + x.side];
+      if (CFG.entry === "st" && CFG.add > 0 && ok && !ok.added) {   // де спрацює добір ×2
+        const ref = ok.entry || +x.avgPrice, dd = x.side === "Buy" ? -1 : 1;
+        lines.push({ price: rnd(ref * (1 + dd * CFG.add / 100), i.tick, dd > 0), kind: x.side === "Buy" ? "buy" : "sell", title: `ДОБІР ×2 (${CFG.add}%)` });
+      }
       lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size });
       if (+x.stopLoss) lines.push({ price: +x.stopLoss, kind: "stop", title: "АВАРІЙНИЙ" });
       lines.push({ price: +x.avgPrice * (1 - (x.side === "Buy" ? 1 : -1) * CFG.stop / 100), kind: "stop", title: "СТОП" });

@@ -4,7 +4,7 @@
 // Жодних доборів, фільтрів, хеджів і розвантажень.
 "use strict";
 
-const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1, trail: 0.5, add: 0.3 };
+const DEF = { usdt: 10, look: 1, take: 1.5, stop: 1, trail: 0.5, add: 2 };
 const LIMITS = { usdt: [5, 100], look: [0.5, 200], trail: [0, 10], take: [0.3, 20], stop: [0.3, 10], add: [0, 10] };
 const HARD_GAP = 0.5;        // аварійний ринковий стоп на стільки % далі за лімітний
 const SLIP = 0.2;            // лімітна ціна входу не далі 0.2 % за тригером
@@ -19,6 +19,7 @@ function create(host) {
   const LEV = +process.env.LEVERAGE || 5, TICK_MS = +process.env.TICK_MS || 3000;
   const CFG = Object.assign({}, DEF, lsGet("br.cfg", {}));
   let running = !!lsGet("br.run", false), coins = lsGet("br.coins", []), pickedAt = 0, busy = false, cleaned = false;
+  if (!lsGet("br.add2", false)) { CFG.add = 2; lsSet("br.cfg", CFG); lsSet("br.add2", true); }   /* разово: добір при відході на 2% від входу */
   if (!CFG.coin) { running = false; lsSet("br.run", false); }   // без вписаної монети не торгую
   const OPEN = lsGet("br.open", {});   // "SYM|Buy" -> { at }
   const ST = Object.assign({ realized: 0, wins: 0, losses: 0 }, lsGet("br.st2", {}));

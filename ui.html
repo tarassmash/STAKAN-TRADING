@@ -16,6 +16,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <label>Режим<select id="mode"><option value="break">Пробій</option><option value="fade">Відскок</option><option value="auto">АВТО (пробій / відскок / сітка)</option></select></label>
 <label>Монета<input id="coin" placeholder="напр. EVAA" autocapitalize="characters" autocomplete="off"></label>
 <label>USDT на позицію<input id="usdt" inputmode="decimal"></label>
+<label>Напрямок по МА 9/12 (1с)<select id="ma"><option value="0">вимкнено</option><option value="1">так: МА вгору — тільки BUY, вниз — тільки SELL</option></select></label>
 <label>Пробій за, хв<input id="look" inputmode="numeric"></label>
 <label>Тейк / старт трейлу %<input id="take" inputmode="decimal"></label>
 <label>Стоп %<input id="stop_" inputmode="decimal"></label>
@@ -40,14 +41,14 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div class="box" id="log"></div>
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
-const $=id=>document.getElementById(id), F={mode:"mode",coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_",trail:"trail"};
+const $=id=>document.getElementById(id), F={ma:"ma",mode:"mode",coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_",trail:"trail"};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 let filled=false,gfilled=false;
 const G=["levels","step","usdt","stop","follow","dir"];
 async function refresh(){
   try{
     const S=await (await fetch("/api/state",{cache:"no-store"})).json(), B=S.bot;
-    if(!filled){for(const k in F)$(F[k]).value=k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):k==="mode"?(B.cfg.auto?"auto":B.cfg.mode||"break"):B.cfg[k];filled=true}
+    if(!filled){for(const k in F)$(F[k]).value=k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):k==="ma"?(B.cfg.ma?"1":"0"):k==="mode"?(B.cfg.auto?"auto":B.cfg.mode||"break"):B.cfg[k];filled=true}
     $("top").innerHTML=`${B.running?'<span class="up">ПРАЦЮЄ</span>':'<span class="dn">СТОП</span>'} · баланс ${S.acc.equity==null?"—":S.acc.equity.toFixed(2)} · результат ${B.stat.realized>=0?"+":""}${B.stat.realized.toFixed(2)} USDT · плюс ${B.stat.wins} / мінус ${B.stat.losses}${B.err||S.acc.err?'<br><span class="dn">'+esc(B.err||S.acc.err)+'</span>':""}`;
     const au=B.auto;$("ainfo").textContent=au&&au.on?`АВТО: зараз ${{break:"ПРОБІЙ",fade:"ВІДСКОК",grid:"СІТКА"}[au.cur]}${au.pend?" → "+{break:"ПРОБІЙ",fade:"ВІДСКОК",grid:"СІТКА"}[au.pend]+" (чекаю)":""} · ${au.info}`:"";
     const g=B.grid;
@@ -55,7 +56,7 @@ async function refresh(){
     $("gon").disabled=g.on;$("goff").disabled=!g.active;
     $("ginfo").innerHTML=g.on?`${esc(g.sym.replace(/USDT$/,""))} · ${g.active?'<span class="up">СІТКА ПРАЦЮЄ</span>':"прибирається"} · тейків ${g.takes} (≈${g.profit} USDT, без урахування стопів) · відкрито рівнів ${g.filled} · ${g.follow?"трейлінг, зсувів "+g.shifts:"без трейлінгу"} · стоп ${[g.stopLong,g.stopShort].filter(Number).join(" / ")}`:"сітка не стоїть";
     $("start").disabled=B.running;$("stop").disabled=!B.running;
-    $("rows").innerHTML=B.rows.map(r=>{const p=r.pos[0];return `<tr><td>${esc(r.sym.replace(/USDT$/,""))}</td><td>${r.last}</td><td>${r.up||"—"}</td><td>${r.dn||"—"}</td><td>${r.pos.map(p=>`<span class="${p.side==="Buy"?"up":"dn"}">${p.side==="Buy"?"лонг":"шорт"} ${p.avg}</span><br><span class="mut">тейк ${p.tp} · стоп ${p.sl}</span>`).join("<br>")||"—"}</td><td class="${p&&p.upnl<0?"dn":"up"}">${p?r.pos.reduce((a,x)=>a+x.upnl,0).toFixed(3):""}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">Натисніть СТАРТ</td></tr>';
+    $("rows").innerHTML=B.rows.map(r=>{const p=r.pos[0];return `<tr><td>${esc(r.sym.replace(/USDT$/,""))}</td><td>${r.last}</td><td>${r.up||"—"}</td><td>${r.dn||"—"}${r.ma===1?" ⬆МА":r.ma===-1?" ⬇МА":""}</td><td>${r.pos.map(p=>`<span class="${p.side==="Buy"?"up":"dn"}">${p.side==="Buy"?"лонг":"шорт"} ${p.avg}</span><br><span class="mut">тейк ${p.tp} · стоп ${p.sl}</span>`).join("<br>")||"—"}</td><td class="${p&&p.upnl<0?"dn":"up"}">${p?r.pos.reduce((a,x)=>a+x.upnl,0).toFixed(3):""}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">Натисніть СТАРТ</td></tr>';
     $("log").innerHTML=B.log.slice(0,60).map(l=>`<div class="${l[2]==="err"?"dn":""}"><span class="mut">${new Date(l[0]).toLocaleTimeString()}</span> ${esc(l[1])}</div>`).join("");
   }catch(e){$("top").textContent="немає зв'язку"}
 }

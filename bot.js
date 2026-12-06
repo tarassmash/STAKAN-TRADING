@@ -101,7 +101,7 @@ function create(host) {
   // пробій: умовні Buy Stop Limit над максимумом і Sell Stop Limit під мінімумом за CFG.look хвилин (баланс не резервують)
   async function arm(sym, last, side, mineOrders) {
     // пробій: BUY над максимумом, SELL під мінімумом; відскок: навпаки — BUY під мінімумом, SELL над максимумом
-    const fade = CFG.mode === "fade", d = side === "Buy" ? 1 : -1, up = (side === "Buy") !== fade, i = await inst(sym);
+    const fade = CFG.mode === "fade" && !CFG.ma, d = side === "Buy" ? 1 : -1, up = (side === "Buy") !== fade, i = await inst(sym);
     const list = mineOrders.filter(o => o.side === side && !o.reduceOnly && RE_E.test(o.orderLinkId || ""));
     for (const o of list.slice(1)) await cancel(sym, o.orderId);
     let cur = list[0];
@@ -210,7 +210,7 @@ function create(host) {
     let path = 0; for (let n = 1; n < c.length; n++) path += Math.abs(c[n] - c[n - 1]);
     const move = (c[c.length - 1] / c[0] - 1) * 100, eff = path ? Math.abs(c[c.length - 1] - c[0]) / path : 0;
     const r = chop(k, 0.3), mean = c.reduce((a, b) => a + b, 0) / c.length;
-    const mode = eff >= 0.4 && Math.abs(move) >= 0.6 ? "break" : (eff < 0.25 && r.swings >= 6 && r.range < 2.5 ? "grid" : "fade");
+    const mode = CFG.ma ? "break" : eff >= 0.4 && Math.abs(move) >= 0.6 ? "break" : (eff < 0.25 && r.swings >= 6 && r.range < 2.5 ? "grid" : "fade");
     return { mode, dir: c[c.length - 1] <= mean ? 1 : 2, info: `рух ${move.toFixed(2)}% · рівність ${Math.round(eff * 100)}% · ходів ${r.swings} · діапазон ${r.range}%` };
   }
   const NAME = { break: "ПРОБІЙ", fade: "ВІДСКОК", grid: "СІТКА" };
@@ -281,7 +281,14 @@ function create(host) {
           }
           for (const o of mine) if (o.reduceOnly && RE_X.test(o.orderLinkId) && !pos.some(p => p.side !== o.side)) await cancel(sym, o.orderId);
           if (pos.length || !running || !coins.includes(sym)) { for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId); }
-          else { row.up = await arm(sym, px, "Buy", mine); row.dn = await arm(sym, px, "Sell", mine); }
+          else {
+            const dir = CFG.ma ? await maDir(sym) : 2;   /* 2 = фільтр вимкнено */
+            row.ma = dir;
+            for (const [side, ok] of [["Buy", dir === 2 || dir === 1], ["Sell", dir === 2 || dir === -1]]) {
+              if (ok) row[side === "Buy" ? "up" : "dn"] = await arm(sym, px, side, mine);
+              else for (const o of mine) if (o.side === side && RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId);
+            }
+          }
           rows.push(row);
         } catch (e) { errLog(sym, `${short(sym)}: ${e.message}`); }
       }
@@ -296,6 +303,7 @@ function create(host) {
       if (o && o[k] !== "" && o[k] != null && Number.isFinite(v)) CFG[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], v));
     }
     if (o && o.coin != null) { const c = String(o.coin).toUpperCase().replace(/[^A-Z0-9]/g, ""); CFG.coin = !c ? "" : c.endsWith("USDT") ? c : c + "USDT"; }
+    if (o && o.ma != null) CFG.ma = String(o.ma) === "1";
     if (o && o.mode != null) { CFG.auto = o.mode === "auto"; if (!CFG.auto) CFG.mode = o.mode === "fade" ? "fade" : "break"; }
     lsSet("br.cfg", CFG); pickedAt = 0;
   }
@@ -322,6 +330,13 @@ function create(host) {
   // дані для графіка: свічки, живі заявки, позиція і виконання по вписаній монеті
   let acct = null;                      // заявки/позиція/виконання, кеш 3 с
   const TRADES = { sym: "", list: [], ids: new Set() };   // угоди ринку для секундних свічок
+  // напрямок за двома середніми (SMA 9 і 12) по секундних свічках: 1 вгору, -1 вниз, 0 нема даних / рівні
+  async function maDir(sym) {
+    const c = (await secondCandles(sym, 1)).map(x => x[4]);
+    if (c.length < 12) return 0;
+    const avg = n => c.slice(-n).reduce((a, b) => a + b, 0) / n, a = avg(9), b = avg(12);
+    return a > b ? 1 : a < b ? -1 : 0;
+  }
   async function secondCandles(sym, sec) {
     const r = (await bx("/v5/market/recent-trade", { query: { category: "linear", symbol: sym, limit: 1000 } })).list || [];
     const fresh = r.map(t => ({ id: t.execId, t: +t.time, p: +t.price })).sort((a, b) => a.t - b.t);

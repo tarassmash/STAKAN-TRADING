@@ -23,11 +23,11 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
 <div class="box"><b>Сітка мікротейків</b> <span class="mut">(монета з поля вгорі; пробійний бот при цьому стає на СТОП)</span><br>
-<label>Рівнів у бік<input id="g_levels" inputmode="numeric"></label>
+<label>Рівнів<input id="g_levels" inputmode="numeric"></label>
 <label>Крок = тейк %<input id="g_step" inputmode="decimal"></label>
 <label>USDT на рівень (5–200)<input id="g_usdt" inputmode="decimal"></label>
 <label>Стоп за краєм %<input id="g_stop" inputmode="decimal"></label>
-<label>Режим<select id="g_pair"><option value="0">сітка</option><option value="1">замок: лонг+шорт завжди (рівні не потрібні)</option></select></label>
+<label>Напрямок<select id="g_dir"><option value="1">тільки ЛОНГ</option><option value="2">тільки ШОРТ</option></select></label>
 <label>Трейлінг сітки<select id="g_follow"><option value="1">іти за ціною вверх/вниз</option><option value="0">вимкнено</option></select></label>
 <div><button id="gon" style="background:#0d9488">Розкинути сітку</button><button id="goff" style="background:#57534e">Прибрати сітку</button></div>
 <div id="ginfo" class="mut"></div>
@@ -42,7 +42,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 const $=id=>document.getElementById(id), F={mode:"mode",coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_",trail:"trail"};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 let filled=false,gfilled=false;
-const G=["levels","step","usdt","stop","follow","pair"];
+const G=["levels","step","usdt","stop","follow","dir"];
 async function refresh(){
   try{
     const S=await (await fetch("/api/state",{cache:"no-store"})).json(), B=S.bot;
@@ -51,7 +51,7 @@ async function refresh(){
     const g=B.grid;
     if(!gfilled){for(const k of G)$("g_"+k).value=g.cfg[k];gfilled=true}
     $("gon").disabled=g.on;$("goff").disabled=!g.active;
-    $("ginfo").innerHTML=g.on?`${esc(g.sym.replace(/USDT$/,""))} · ${g.active?'<span class="up">СІТКА ПРАЦЮЄ</span>':"прибирається"} · тейків ${g.takes} (≈${g.profit} USDT, без урахування стопів) · відкрито рівнів ${g.filled} · ${g.pair?"ЗАМОК":g.follow?"трейлінг, зсувів "+g.shifts:"без трейлінгу"} · стоп ${g.stopLong} / ${g.stopShort}`:"сітка не стоїть";
+    $("ginfo").innerHTML=g.on?`${esc(g.sym.replace(/USDT$/,""))} · ${g.active?'<span class="up">СІТКА ПРАЦЮЄ</span>':"прибирається"} · тейків ${g.takes} (≈${g.profit} USDT, без урахування стопів) · відкрито рівнів ${g.filled} · ${g.follow?"трейлінг, зсувів "+g.shifts:"без трейлінгу"} · стоп ${[g.stopLong,g.stopShort].filter(Number).join(" / ")}`:"сітка не стоїть";
     $("start").disabled=B.running;$("stop").disabled=!B.running;
     $("rows").innerHTML=B.rows.map(r=>{const p=r.pos[0];return `<tr><td>${esc(r.sym.replace(/USDT$/,""))}</td><td>${r.last}</td><td>${r.up||"—"}</td><td>${r.dn||"—"}</td><td>${r.pos.map(p=>`<span class="${p.side==="Buy"?"up":"dn"}">${p.side==="Buy"?"лонг":"шорт"} ${p.avg}</span><br><span class="mut">тейк ${p.tp} · стоп ${p.sl}</span>`).join("<br>")||"—"}</td><td class="${p&&p.upnl<0?"dn":"up"}">${p?r.pos.reduce((a,x)=>a+x.upnl,0).toFixed(3):""}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">Натисніть СТАРТ</td></tr>';
     $("log").innerHTML=B.log.slice(0,60).map(l=>`<div class="${l[2]==="err"?"dn":""}"><span class="mut">${new Date(l[0]).toLocaleTimeString()}</span> ${esc(l[1])}</div>`).join("");

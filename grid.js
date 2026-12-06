@@ -135,6 +135,13 @@ function create(h) {
           L.link = ""; save();
         }
         let body;
+        if (L.state === "take" && !positions.some(p => p.side === L.side)) {
+          // позиції цього боку вже немає (закрита стопом чи вручну) — тейк ставити нема на що
+          L.gone = (L.gone || 0) + 1;
+          if (L.gone >= 3) { L.state = "wait"; L.gone = 0; log(`СІТКА ${short(sym)}: рівень ${L.price} вже закрито на біржі — знімаю з обліку`); }
+          save(); continue;
+        }
+        L.gone = 0;
         if (L.state === "take") {
           const tp = rnd(+L.price * (1 + d * G.step / 100), i.tick, buy);
           const passed = buy ? last >= +tp : last <= +tp;

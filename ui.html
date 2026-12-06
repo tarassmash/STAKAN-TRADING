@@ -71,13 +71,17 @@ $("test").onclick=async()=>{
   }catch(e){out.textContent="помилка"}finally{$("test").disabled=false}
 };
 
-let chart=null,series=null,tf="1",shown="",priceLines=[],lineSig="",busyC=false;
+let chart=null,series=null,m9=null,m12=null,stU=null,stD=null,tf="1",shown="",priceLines=[],lineSig="",busyC=false;
 const COL={buy:"#22c55e",sell:"#ef4444",take:"#38bdf8",stop:"#f97316",entry:"#e8e8e8"};
 const TZ=-new Date().getTimezoneOffset()*60;
 function initChart(){
   if(!window.LightweightCharts){$("cmsg").textContent="не завантажилась бібліотека графіка";return false}
   chart=LightweightCharts.createChart($("chart"),{autoSize:true,layout:{background:{color:"#171a21"},textColor:"#8b90a0"},grid:{vertLines:{color:"#20242e"},horzLines:{color:"#20242e"}},timeScale:{timeVisible:true,secondsVisible:false},crosshair:{mode:0}});
   series=chart.addCandlestickSeries({upColor:"#22c55e",downColor:"#ef4444",borderVisible:false,wickUpColor:"#22c55e",wickDownColor:"#ef4444"});
+  m9=chart.addLineSeries({color:"#facc15",lineWidth:1,priceLineVisible:false,lastValueVisible:false,title:"МА9"});
+  m12=chart.addLineSeries({color:"#38bdf8",lineWidth:1,priceLineVisible:false,lastValueVisible:false,title:"МА12"});
+  stU=chart.addLineSeries({color:"#22c55e",lineWidth:2,priceLineVisible:false,lastValueVisible:false,title:"ST"});
+  stD=chart.addLineSeries({color:"#ef4444",lineWidth:2,priceLineVisible:false,lastValueVisible:false,title:"ST"});
   return true;
 }
 async function drawChart(){
@@ -90,6 +94,11 @@ async function drawChart(){
     $("cmsg").textContent="";$("csym").textContent=D.sym.replace(/USDT$/,"");
     const prec=(String(D.tick).split(".")[1]||"").length;
     series.applyOptions({priceFormat:{type:"price",precision:prec,minMove:+D.tick}});
+    const ln=a=>a.map(x=>({time:x[0]/1000+TZ,value:x[1]}));
+    m9.setData(ln(D.ma9||[]));m12.setData(ln(D.ma12||[]));
+    /* Supertrend: зелена лінія в тренді вгору, червона вниз; між різними напрямками розрив */
+    const up=[],dn=[];(D.st||[]).forEach(x=>{(x[2]>0?up:dn).push({time:x[0]/1000+TZ,value:x[1]})});
+    stU.setData(up);stD.setData(dn);
     series.setData(D.candles.map(c=>({time:c[0]/1000+TZ,open:c[1],high:c[2],low:c[3],close:c[4]})));
     const isSec=D.tf.endsWith("s"), sec=isSec?parseInt(D.tf):+D.tf*60;
     chart.applyOptions({timeScale:{secondsVisible:isSec}});

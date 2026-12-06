@@ -278,23 +278,24 @@ function create(host) {
   }
   // Supertrend (ATR 10, множник 3) по 1-хв свічках: 1 вгору, -1 вниз, 0 нема даних. Кеш 10 с.
   const STC = {};
+  function supertrend(k) {   // k = [[time, high, low, close]], старі → нові; повертає [{t, v, dir}] (v = лінія, dir 1/-1)
+    const P = 10, M = 3, out = []; let atr = 0, fu = 0, fl = 0, dir = 1;
+    for (let n = 0; n < k.length; n++) {
+      const [t, h, l, cl] = k[n], pc = n ? k[n - 1][3] : cl, tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+      atr = n < P ? (atr * n + tr) / (n + 1) : (atr * (P - 1) + tr) / P;
+      const mid = (h + l) / 2, bu = mid + M * atr, bl = mid - M * atr;
+      fu = n && !(bu < fu || pc > fu) ? fu : bu;
+      fl = n && !(bl > fl || pc < fl) ? fl : bl;
+      if (n >= P) { dir = dir === 1 ? (cl < fl ? -1 : 1) : (cl > fu ? 1 : -1); out.push({ t, v: dir === 1 ? fl : fu, dir }); }
+    }
+    return out;
+  }
+  const minuteKlines = async (sym) => ((await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: 200 } })).list || []).map(x => [+x[0], +x[2], +x[3], +x[4]]).reverse();
   async function superDir(sym) {
     const c = STC[sym];
     if (c && now() - c.at < 10000) return c.v;
-    const k = ((await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: 200 } })).list || []).map(x => [+x[2], +x[3], +x[4]]).reverse();   /* high, low, close */
-    let v = 0;
-    if (k.length >= 40) {
-      const P = 10, M = 3; let atr = 0, fu = 0, fl = 0, dir = 1;
-      for (let n = 0; n < k.length; n++) {
-        const [h, l, cl] = k[n], pc = n ? k[n - 1][2] : cl, tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
-        atr = n < P ? (atr * n + tr) / (n + 1) : (atr * (P - 1) + tr) / P;
-        const mid = (h + l) / 2, bu = mid + M * atr, bl = mid - M * atr;
-        fu = n && !(bu < fu || pc > fu) ? fu : bu;
-        fl = n && !(bl > fl || pc < fl) ? fl : bl;
-        if (n >= P) dir = dir === 1 ? (cl < fl ? -1 : 1) : (cl > fu ? 1 : -1);
-      }
-      v = dir;
-    }
+    const k = await minuteKlines(sym), st = k.length >= 40 ? supertrend(k) : [];
+    const v = st.length ? st[st.length - 1].dir : 0;
     STC[sym] = { at: now(), v };
     return v;
   }
@@ -315,6 +316,7 @@ function create(host) {
     return out.slice(-600);
   }
   let chartCache = null;
+  const sma = (cs, n) => cs.map((c, k) => k < n - 1 ? null : [c[0], cs.slice(k - n + 1, k + 1).reduce((a, x) => a + x[4], 0) / n]).filter(Boolean);
   async function chart(tf) {
     const sym = CFG.coin, secs = { "1s": 1, "5s": 5, "15s": 15 }[String(tf)];
     const interval = secs ? String(tf) : ["1", "5", "15", "60"].includes(String(tf)) ? String(tf) : "1";
@@ -349,6 +351,8 @@ function create(host) {
       sym, tf: interval, tick: i.tick,
       candles,
       lines: lines.filter(l => l.price > 0),
+      ma9: sma(candles, 9), ma12: sma(candles, 12),
+      st: (await minuteKlines(sym).then(k => supertrend(k)).catch(() => [])).map(x => [x.t, x.v, x.dir]),
       fills: (e.list || []).filter(x => (x.execType || "Trade") === "Trade").map(x => [+x.execTime, x.side, +x.execPrice]).reverse(),
     };
     chartCache = { key, at: now(), data };

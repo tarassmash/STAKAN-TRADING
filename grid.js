@@ -2,10 +2,12 @@
 // Виконався рівень — ставиться тейк на крок; тейк виконався — рівень виставляється знову.
 // Трейлінг сітки: коли на боці немає відкритих рівнів, а ціна відійшла на 2+ кроки, заявки цього боку
 // (і його стоп) підтягуються за ціною. Від ціни не відсуваються ніколи.
+// Режим «замок» (pair): лонг і шорт тримаються завжди; сторона, що закрилась у плюс, одразу відкривається знову
+// біля поточної ціни. Стоп — у % від входу сторони; спрацював — усе закривається.
 // За краєм сітки стоп: усе знімається й закривається, сітка вимикається. Ордери з міткою gr_.
 "use strict";
-const DEF = { levels: 5, step: 0.4, usdt: 5, stop: 1, follow: 1 };
-const LIMITS = { levels: [1, 15], step: [0.15, 5], usdt: [5, 200], stop: [0.3, 10], follow: [0, 1] };
+const DEF = { levels: 5, step: 0.4, usdt: 5, stop: 1, follow: 1, pair: 0 };
+const LIMITS = { levels: [1, 15], step: [0.15, 5], usdt: [5, 200], stop: [0.3, 10], follow: [0, 1], pair: [0, 1] };
 const FEE = 0.02;   // % мейкера за сторону
 
 function create(h) {
@@ -58,6 +60,9 @@ function create(h) {
     }
   }
 
+  const book = async (sym) => { const x = ((await bx("/v5/market/tickers", { query: { category: "linear", symbol: sym } })).list || [])[0]; return { Buy: x.bid1Price, Sell: x.ask1Price }; };
+  const stopKey = (side) => (side === "Buy" ? "stopLong" : "stopShort");
+
   async function start(sym, cfg) {
     if (G) throw new Error("Сітка вже стоїть на " + short(G.sym) + ". Спочатку «Прибрати сітку» і дочекайтесь тейків");
     setCfg(cfg);
@@ -72,9 +77,12 @@ function create(h) {
       const d = side === "Buy" ? 1 : -1, price = rnd(mid * (1 - d * n * CFG.step / 100), i.tick, d < 0);
       levels.push({ side, price, qty: qtyAt(i, price), state: "wait", link: "" });
     }
+    if (CFG.pair) levels.splice(0, levels.length, ...["Buy", "Sell"].map(side => ({ side, price: rnd(mid, i.tick), qty: qtyAt(i, mid), state: "wait", link: "" })));
     const edge = (CFG.levels * CFG.step + CFG.stop) / 100;
-    G = { sym, mid, levels, stopLong: rnd(mid * (1 - edge), i.tick), stopShort: rnd(mid * (1 + edge), i.tick, true), step: CFG.step, stop: CFG.stop, usdt: CFG.usdt, follow: !!CFG.follow, shifts: 0, active: true, takes: 0, profit: 0, at: now() };
+    G = { sym, mid, levels, stopLong: rnd(mid * (1 - edge), i.tick), stopShort: rnd(mid * (1 + edge), i.tick, true), step: CFG.step, stop: CFG.stop, usdt: CFG.usdt, pair: !!CFG.pair, follow: !CFG.pair && !!CFG.follow, shifts: 0, active: true, takes: 0, profit: 0, at: now() };
+    if (G.pair) { G.stopLong = G.stopShort = "0"; }
     save();
+    if (G.pair) return log(`ЗАМОК ${short(sym)}: лонг і шорт по ${CFG.usdt} USDT · тейк ${CFG.step}% · стоп ${CFG.stop}% від входу`, "ok");
     log(`СІТКА ${short(sym)}: ${CFG.levels}+${CFG.levels} рівнів · крок/тейк ${CFG.step}% · ${CFG.usdt} USDT на рівень · стоп ${G.stopLong} / ${G.stopShort}${G.follow ? " · трейлінг" : ""}`, "ok");
   }
 
@@ -108,23 +116,35 @@ function create(h) {
       const open = new Set(orders.filter(o => /^(New|PartiallyFilled)$/.test(o.orderStatus || "New")).map(o => o.orderLinkId));
       const positions = ((await priv("GET", "/v5/position/list", { category: "linear", symbol: sym })).list || []).filter(p => +p.size > 0);
       await prepare(sym);
-      if (last <= +G.stopLong || last >= +G.stopShort) return await halt(positions);
+      if ((+G.stopLong && last <= +G.stopLong) || (+G.stopShort && last >= +G.stopShort)) return await halt(positions);
       for (const p of positions) {   // аварійний стоп лежить на біржі
         const sl = p.side === "Buy" ? G.stopLong : G.stopShort;
-        if (Math.abs((+p.stopLoss || 0) - +sl) >= +i.tick / 2) {
+        if (+sl && Math.abs((+p.stopLoss || 0) - +sl) >= +i.tick / 2) {
           try { await post("/v5/position/trading-stop", { category: "linear", symbol: sym, positionIdx: +p.positionIdx || 0, stopLoss: sl, tpslMode: "Full", slOrderType: "Market", slTriggerBy: "LastPrice" }); }
           catch (e) { if (e.code !== 34040) errLog("grsl", `СІТКА: не вдалося поставити стоп ${sl}: ${e.message}`); }
         }
       }
       for (const L of G.levels) {
         const buy = L.side === "Buy", d = buy ? 1 : -1;
-        if (L.link && open.has(L.link)) continue;
+        if (L.link && open.has(L.link)) {
+          if (G.pair && L.state === "entry") {   // вхід замка тримаю біля поточної ціни
+            const px = (await book(sym))[L.side];
+            if (+px !== +L.price) {
+              try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderLinkId: L.link, price: px }); L.price = px; save(); }
+              catch (e) { errLog("gram" + e.code, `ЗАМОК: ${e.message}`); }
+            }
+          }
+          continue;
+        }
         if (L.link) {   // ордера немає серед відкритих — з'ясовую, що з ним
           const o = await status(L.link);
           if (!o) { if (now() - L.sent < 20000) continue; }
           else if (o.orderStatus === "New" || o.orderStatus === "PartiallyFilled") continue;
           const done = o ? +o.cumExecQty || 0 : 0;
-          if (L.state === "entry" && done > 0) { L.state = "take"; L.held = String(done); }
+          if (L.state === "entry" && done > 0) {
+            L.state = "take"; L.held = String(done);
+            if (G.pair) { const d = L.side === "Buy" ? 1 : -1; L.price = rnd(+o.avgPrice || +o.price, i.tick); G[stopKey(L.side)] = rnd(+L.price * (1 - d * G.stop / 100), i.tick, d < 0); }
+          }
           else if (L.state === "take") {
             const left = +L.held - done;
             if (done > 0) G.profit += done * +L.price * (G.step - 2 * FEE) / 100;
@@ -134,6 +154,7 @@ function create(h) {
           } else L.state = "wait";
           L.link = ""; save();
         }
+        if (G.pair && L.state === "wait") G[stopKey(L.side)] = "0";
         let body;
         if (L.state === "take" && !positions.some(p => p.side === L.side)) {
           // позиції цього боку вже немає (закрита стопом чи вручну) — тейк ставити нема на що
@@ -146,6 +167,10 @@ function create(h) {
           const tp = rnd(+L.price * (1 + d * G.step / 100), i.tick, buy);
           const passed = buy ? last >= +tp : last <= +tp;
           body = { side: buy ? "Sell" : "Buy", qty: L.held, price: passed ? rnd(last + d * +i.tick, i.tick, buy) : tp, reduceOnly: true, orderLinkId: link("x") };
+        } else if (G.pair) {
+          if (!G.active) continue;
+          L.price = (await book(sym))[L.side]; L.qty = qtyAt(i, L.price);
+          body = { side: L.side, qty: L.qty, price: L.price, orderLinkId: link("e") };
         } else {
           if (!G.active || (buy ? last <= +L.price : last >= +L.price)) continue;   // чекаю, поки ціна повернеться по свій бік рівня
           body = { side: L.side, qty: L.qty, price: L.price, orderLinkId: link("e") };
@@ -162,7 +187,7 @@ function create(h) {
     finally { busy = false; }
   }
 
-  const view = () => ({ cfg: CFG, on: !!G, active: !!(G && G.active), sym: G ? G.sym : "", takes: G ? G.takes : 0, follow: !!(G && G.follow), shifts: G ? G.shifts || 0 : 0, profit: G ? +G.profit.toFixed(4) : 0, filled: G ? G.levels.filter(L => L.state === "take").length : 0, stopLong: G && G.stopLong, stopShort: G && G.stopShort });
+  const view = () => ({ cfg: CFG, on: !!G, active: !!(G && G.active), sym: G ? G.sym : "", takes: G ? G.takes : 0, follow: !!(G && G.follow), pair: !!(G && G.pair), shifts: G ? G.shifts || 0 : 0, profit: G ? +G.profit.toFixed(4) : 0, filled: G ? G.levels.filter(L => L.state === "take").length : 0, stopLong: G && G.stopLong, stopShort: G && G.stopShort });
   return { start, off, tick, view, sym: () => (G ? G.sym : "") };
 }
 module.exports = { create };

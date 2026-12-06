@@ -25,6 +25,7 @@ function create(host) {
   ST.seen = ST.seen || [];
   const LOG = lsGet("br.log", []);
   const VIEW = { rows: [], err: "" };
+  const TR = lsGet("br.trades", []);   // журнал угод для статистики
   const HL = {};
   if (!lsGet("br.look1", false)) { CFG.look = 1; lsSet("br.cfg", CFG); lsSet("br.look1", true); }
   // рівні пробою: максимум і мінімум за останні CFG.look хвилин
@@ -124,6 +125,36 @@ function create(host) {
     return cur.triggerPrice;
   }
 
+  // вхід по Supertrend: PostOnly ліміт по найкращій ціні в бік тренду, переставляється за ціною
+  async function armST(sym, dir, mineOrders, q) {
+    const side = dir > 0 ? "Buy" : "Sell", d = dir, i = await inst(sym);
+    const raw = side === "Buy" ? q.bid : q.ask; if (!(raw > 0)) return null;
+    const price = rnd(raw, i.tick, side === "Sell");
+    const list = mineOrders.filter(o => o.side === side && !o.reduceOnly && RE_E.test(o.orderLinkId || ""));
+    for (const o of list.slice(1)) await cancel(sym, o.orderId);
+    if (list[0]) {
+      if (Math.abs(+list[0].price - +price) >= +i.tick / 2) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: list[0].orderId, price, stopLoss: rnd(+price * (1 - d * (CFG.stop + HARD_GAP) / 100), i.tick, d > 0) }); } catch (e) { /* виконалась */ } }
+      return price;
+    }
+    await prepare(sym);
+    const sl = rnd(+price * (1 - d * (CFG.stop + HARD_GAP) / 100), i.tick, d > 0);
+    await post("/v5/order/create", { category: "linear", symbol: sym, side, orderType: "Limit", qty: qtyFor(i, +price), price, timeInForce: "PostOnly", positionIdx: idx(sym, side), stopLoss: sl, slTriggerBy: "LastPrice", orderLinkId: TAG + "_e" + now() + Math.floor(Math.random() * 1e4) });
+    return price;
+  }
+  // статистика по журналу угод
+  function summary(list) {
+    const L = list.filter(t => t.pnl != null), n = L.length, W = L.filter(t => t.pnl > 0), Ls = L.filter(t => t.pnl <= 0);
+    const sum = a => a.reduce((x, t) => x + t.pnl, 0), gw = sum(W), gl = -sum(Ls);
+    let cum = 0, peak = 0, dd = 0, streak = 0, maxStreak = 0;
+    for (const t of L) { cum += t.pnl; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum); streak = t.pnl <= 0 ? streak + 1 : 0; maxStreak = Math.max(maxStreak, streak); }
+    const grp = (f) => { const o = {}; for (const t of L) { const k = f(t); (o[k] = o[k] || { n: 0, wins: 0, pnl: 0 }); o[k].n++; o[k].pnl += t.pnl; if (t.pnl > 0) o[k].wins++; } for (const k in o) o[k].pnl = +o[k].pnl.toFixed(4); return o; };
+    return { n, wins: W.length, winrate: n ? +(W.length / n * 100).toFixed(1) : 0, net: +sum(L).toFixed(4), fees: +L.reduce((a, t) => a + (t.fees || 0), 0).toFixed(4),
+      avgWin: W.length ? +(gw / W.length).toFixed(4) : 0, avgLoss: Ls.length ? +(-gl / Ls.length).toFixed(4) : 0, pf: gl ? +(gw / gl).toFixed(2) : (gw ? 999 : 0),
+      expect: n ? +(sum(L) / n).toFixed(4) : 0, best: n ? Math.max(...L.map(t => t.pnl)) : 0, worst: n ? Math.min(...L.map(t => t.pnl)) : 0, maxDD: +dd.toFixed(4), maxLossStreak: maxStreak,
+      avgSec: n ? Math.round(L.reduce((a, t) => a + (t.t1 - t.t0), 0) / n / 1000) : 0, bySide: grp(t => t.side === "Buy" ? "лонг" : "шорт"), byWhy: grp(t => t.why), byMode: grp(t => t.mode === "st" ? "Supertrend" : "пробій") };
+  }
+  async function resetStats() { TR.length = 0; lsSet("br.trades", TR); return "Статистику скинуто"; }
+
   // супровід позиції: тейк і стоп — лімітки мейкера; на біржі лише аварійний ринковий стоп на HARD_GAP % далі
   const STOPPING = {};
   const PEAK = lsGet("br.peak", {});   // найкраща ціна позиції, коли трейлінг увімкнувся
@@ -153,8 +184,8 @@ function create(host) {
       catch (e) { if (e.code !== 34040) errLog("s" + key, `${short(sym)}: НЕ вдалося поставити аварійний стоп ${hard}: ${e.message}`); }
     }
     for (const o of exits.slice(1)) await cancel(sym, o.orderId);
-    if (!STOPPING[key] && (up ? last <= +sl : last >= +sl)) { STOPPING[key] = true; log(`${short(sym)}: 🛑 стоп ${sl} — виходжу лімітом по найкращій ціні`, "err"); }
-    if (!STOPPING[key] && trailAt && (up ? last <= +trailAt : last >= +trailAt)) { STOPPING[key] = true; log(`${short(sym)}: 🎯 трейлінг ${trailAt} — фіксую лімітом`, "ok"); }
+    if (!STOPPING[key] && (up ? last <= +sl : last >= +sl)) { STOPPING[key] = true; if (OPEN[key]) OPEN[key].why = "стоп"; log(`${short(sym)}: 🛑 стоп ${sl} — виходжу лімітом по найкращій ціні`, "err"); }
+    if (!STOPPING[key] && trailAt && (up ? last <= +trailAt : last >= +trailAt)) { STOPPING[key] = true; if (OPEN[key]) OPEN[key].why = "трейлінг"; log(`${short(sym)}: 🎯 трейлінг ${trailAt} — фіксую лімітом`, "ok"); }
     if (trailAt && !STOPPING[key]) {   // поки тягнемо — лімітки тейка немає
       if (exits[0]) await cancel(sym, exits[0].orderId);
       return { tp: +trailAt, sl: +hard };
@@ -173,14 +204,18 @@ function create(host) {
   }
 
   async function closed(sym, side) {
-    let pnl = null;
+    let pnl = null, exit = null, fees = 0;
     try {
       const r = await priv("GET", "/v5/position/closed-pnl", { category: "linear", symbol: sym, limit: 20 });
       const since = OPEN[sym + "|" + side].at - 60000, want = side === "Buy" ? "Sell" : "Buy";
       const rows = (r.list || []).filter(x => x.side === want && +x.updatedTime >= since && !ST.seen.includes(x.orderId));
       ST.seen = [...ST.seen, ...rows.map(x => x.orderId)].slice(-300);
-      if (rows.length) pnl = rows.reduce((a, x) => a + +x.closedPnl, 0);
+      if (rows.length) { pnl = rows.reduce((a, x) => a + +x.closedPnl, 0); exit = +rows[0].avgExitPrice || null; fees = rows.reduce((a, x) => a + (+x.openFee || 0) + (+x.closeFee || 0), 0); }
     } catch (e) { /* без суми */ }
+    const o = OPEN[sym + "|" + side] || {};
+    TR.push({ sym, side, t0: o.at || now(), t1: now(), entry: o.entry || null, exit, size: o.size || null, pnl: pnl == null ? null : +pnl.toFixed(4), fees: +fees.toFixed(4), why: o.why || "тейк", mode: o.mode || "break" });
+    if (TR.length > 500) TR.splice(0, TR.length - 500);
+    lsSet("br.trades", TR);
     if (pnl != null) { ST.realized = +(ST.realized + pnl).toFixed(4); if (pnl >= 0) ST.wins++; else ST.losses++; }
     log(`${short(sym)}: ${side === "Buy" ? "лонг" : "шорт"} закрито ${pnl == null ? "(суму дивись у Bybit)" : (pnl >= 0 ? "+" : "") + pnl.toFixed(4) + " USDT"}`, pnl != null && pnl < 0 ? "err" : "ok");
     delete OPEN[sym + "|" + side]; delete STOPPING[sym + "|" + side]; delete PEAK[sym + "|" + side]; lsSet("br.peak", PEAK); save();
@@ -217,13 +252,22 @@ function create(host) {
           for (const side of ["Buy", "Sell"]) if (OPEN[sym + "|" + side] && !pos.some(p => p.side === side)) await closed(sym, side);
           for (const p of pos) {
             const key = sym + "|" + p.side;
-            if (!OPEN[key]) { OPEN[key] = { at: now() }; save(); log(`${short(sym)}: ${p.side === "Buy" ? "🟢 лонг" : "🔴 шорт"} ${p.size} @ ${+p.avgPrice} · тейк +${CFG.take}% · стоп −${CFG.stop}%`, "ok"); }
+            if (!OPEN[key]) { OPEN[key] = { at: now(), entry: +p.avgPrice, size: +p.size, mode: CFG.entry === "st" ? "st" : "break" }; save(); log(`${short(sym)}: ${p.side === "Buy" ? "🟢 лонг" : "🔴 шорт"} ${p.size} @ ${+p.avgPrice} · тейк +${CFG.take}% · стоп −${CFG.stop}%`, "ok"); }
             MODE[sym] = +p.positionIdx > 0;
+            if (CFG.entry === "st" && !STOPPING[key]) {   // Supertrend розвернувся проти позиції — виходжу
+              const sd = await superDir(sym);
+              if (sd && sd !== (p.side === "Buy" ? 1 : -1)) { STOPPING[key] = true; OPEN[key].why = "розворот ST"; log(`${short(sym)}: 🔄 Supertrend розвернувся — виходжу лімітом`, "ok"); }
+            }
             const m = await manage(sym, p, px, mine, quote[sym] || {});
             row.pos.push({ side: p.side, size: +p.size, avg: +p.avgPrice, upnl: +p.unrealisedPnl || 0, tp: m.tp, sl: m.sl });
           }
           for (const o of mine) if (o.reduceOnly && RE_X.test(o.orderLinkId) && !pos.some(p => p.side !== o.side)) await cancel(sym, o.orderId);
           if (pos.length || !running || !coins.includes(sym)) { for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId); }
+          else if (CFG.entry === "st") {
+            const sd = await superDir(sym); row.ma = sd; row.st = sd;
+            for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly && o.side !== (sd > 0 ? "Buy" : "Sell")) await cancel(sym, o.orderId);
+            if (sd) { const p = await armST(sym, sd, mine, quote[sym] || {}); row[sd > 0 ? "up" : "dn"] = p; }
+          }
           else {
             const ma = await maDir(sym), st = await superDir(sym), dir = ma === st ? ma : 0;   /* входжу тільки коли МА 9/12 і Supertrend в один бік */
             row.ma = dir; row.st = st; row.m9 = ma;
@@ -247,6 +291,7 @@ function create(host) {
     }
     if (o && o.coin != null) { const c = String(o.coin).toUpperCase().replace(/[^A-Z0-9]/g, ""); CFG.coin = !c ? "" : c.endsWith("USDT") ? c : c + "USDT"; }
     if (o && o.stab != null) { CFG.stab = String(o.stab) === "1"; for (const k in STC) delete STC[k]; chartCache = null; }
+    if (o && o.entry != null) CFG.entry = o.entry === "st" ? "st" : "break";
     CFG.mode = "break"; CFG.ma = true; delete CFG.auto;
     lsSet("br.cfg", CFG); pickedAt = 0;
   }
@@ -412,10 +457,10 @@ function create(host) {
     const eff = path ? Math.abs(c[c.length - 1] - c[0]) / path : 0;   // 1 = рівно в один бік
     return { move: +move.toFixed(2), back: +back.toFixed(2), eff: +eff.toFixed(2), score: +(Math.abs(move) * eff / (1 + back)).toFixed(3) };
   }
-  const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG });
+  const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG, trades: TR.slice(-40).reverse(), sum: summary(TR) });
 
   const timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
   if (timer.unref && process.env.BOT_UNREF) timer.unref();
-  return { start, stop, setCfg, view, tick, chart, backtest, scan };
+  return { start, stop, setCfg, view, tick, chart, backtest, scan, resetStats };
 }
 module.exports = { create };

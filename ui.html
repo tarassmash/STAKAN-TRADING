@@ -14,6 +14,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div id="top" class="mut">…</div>
 <div class="box">
 <label>Монета<input id="coin" placeholder="напр. EVAA" autocapitalize="characters" autocomplete="off"></label>
+<label>Вхід<select id="entry"><option value="break">пробій (МА + Supertrend)</option><option value="st">по Supertrend (вхід у бік тренду, вихід при розвороті)</option></select></label>
 <label>USDT на позицію<input id="usdt" inputmode="decimal"></label>
 <label>Пробій за, хв<input id="look" inputmode="numeric"></label>
 <label>Тейк / старт трейлу %<input id="take" inputmode="decimal"></label>
@@ -25,18 +26,22 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1s">1с</button><button data-tf="5s">5с</button><button data-tf="15s">15с</button><button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <button id="i_m9" class="ind on" style="color:#facc15">МА9</button><button id="i_m12" class="ind on" style="color:#38bdf8">МА12</button><button id="i_st" class="ind on" style="color:#22c55e">Supertrend</button><button id="stab">🛡 Мега-стабілізація ST</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Тригер BUY</th><th>Тригер SELL</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="box"><button id="test" style="background:#2563eb">Тест на історії (7 днів)</button><div id="tres" class="mut"></div></div>
+<div class="box" id="stats"><b>Статистика угод</b> <button id="rst" style="background:#57534e;font-size:12px;padding:4px 10px">скинути</button><div id="sum" class="mut">ще немає угод</div><div id="trd"></div></div>
 <div class="box" id="log"></div>
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
-const $=id=>document.getElementById(id), F={coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_",trail:"trail"};
+const $=id=>document.getElementById(id), F={entry:"entry",coin:"coin",usdt:"usdt",look:"look",take:"take",stop:"stop_",trail:"trail"};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 let filled=false;
 async function refresh(){
   try{
     const S=await (await fetch("/api/state",{cache:"no-store"})).json(), B=S.bot;
-    if(!filled){for(const k in F)$(F[k]).value=k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):B.cfg[k];filled=true}
+    if(!filled){for(const k in F)$(F[k]).value=k==="entry"?(B.cfg.entry||"break"):k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):B.cfg[k];filled=true}
     $("top").innerHTML=`${B.running?'<span class="up">ПРАЦЮЄ</span>':'<span class="dn">СТОП</span>'} · баланс ${S.acc.equity==null?"—":S.acc.equity.toFixed(2)} · результат ${B.stat.realized>=0?"+":""}${B.stat.realized.toFixed(2)} USDT · плюс ${B.stat.wins} / мінус ${B.stat.losses}${B.err||S.acc.err?'<br><span class="dn">'+esc(B.err||S.acc.err)+'</span>':""}`;
     {const on=!!B.cfg.stab,b=$("stab");b.dataset.on=on?"1":"0";b.classList.toggle("on",on);b.textContent=(on?"✅ ":"")+"🛡 Мега-стабілізація ST"+(on?" (УВІМК)":"")}
+    if(B.sum){const s=B.sum,m=v=>`<span class="${v<0?"dn":"up"}">${v>0?"+":""}${v}</span>`,g=o=>Object.entries(o).map(([k,v])=>`${esc(k)}: ${v.n} угод, ${Math.round(v.wins/v.n*100)}% плюс, ${m(v.pnl)}`).join(" · ")||"—";
+      $("sum").innerHTML=s.n?`<p>Угод <b>${s.n}</b> · плюсових <b>${s.winrate}%</b> · чистий результат ${m(s.net)} USDT (комісії ${s.fees}) · очікування на угоду ${m(s.expect)} · профіт-фактор <b>${s.pf}</b><br>Середній плюс ${m(s.avgWin)} · середній мінус ${m(s.avgLoss)} · найкраща ${m(s.best)} · найгірша ${m(s.worst)} · макс. просадка ${s.maxDD} · найдовша серія мінусів ${s.maxLossStreak} · середня тривалість ${s.avgSec} с</p><p>Лонг/шорт — ${g(s.bySide)}<br>Як закрито — ${g(s.byWhy)}<br>Тип входу — ${g(s.byMode)}</p>`:"ще немає закритих угод";
+      $("trd").innerHTML=B.trades.length?`<table><tr><th>Час</th><th>Монета</th><th>Бік</th><th>Вхід</th><th>Вихід</th><th>Сек</th><th>Закрито</th><th>Комісія</th><th>P&amp;L</th></tr>${B.trades.map(t=>`<tr><td>${new Date(t.t1).toLocaleTimeString()}</td><td>${esc(t.sym.replace(/USDT$/,""))}</td><td class="${t.side==="Buy"?"up":"dn"}">${t.side==="Buy"?"лонг":"шорт"}</td><td>${t.entry||"—"}</td><td>${t.exit||"—"}</td><td>${Math.round((t.t1-t.t0)/1000)}</td><td>${esc(t.why)}${t.mode==="st"?" (ST)":""}</td><td>${t.fees}</td><td>${t.pnl==null?"—":m(t.pnl)}</td></tr>`).join("")}</table>`:""}
     $("start").disabled=B.running;$("stop").disabled=!B.running;
     $("rows").innerHTML=B.rows.map(r=>{const p=r.pos[0];return `<tr><td>${esc(r.sym.replace(/USDT$/,""))}</td><td>${r.last}</td><td>${r.up||"—"}</td><td>${r.dn||"—"}${r.ma===1?" ⬆ тренд":r.ma===-1?" ⬇ тренд":r.st!==undefined?" · МА "+(r.m9>0?"⬆":r.m9<0?"⬇":"–")+" ST "+(r.st>0?"⬆":r.st<0?"⬇":"–")+" не збігаються":""}</td><td>${r.pos.map(p=>`<span class="${p.side==="Buy"?"up":"dn"}">${p.side==="Buy"?"лонг":"шорт"} ${p.avg}</span><br><span class="mut">тейк ${p.tp} · стоп ${p.sl}</span>`).join("<br>")||"—"}</td><td class="${p&&p.upnl<0?"dn":"up"}">${p?r.pos.reduce((a,x)=>a+x.upnl,0).toFixed(3):""}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">Натисніть СТАРТ</td></tr>';
     $("log").innerHTML=B.log.slice(0,60).map(l=>`<div class="${l[2]==="err"?"dn":""}"><span class="mut">${new Date(l[0]).toLocaleTimeString()}</span> ${esc(l[1])}</div>`).join("");
@@ -49,6 +54,7 @@ async function act(what){
 }
 $("start").onclick=()=>act("start");
 $("stop").onclick=()=>act("stop");
+$("rst").onclick=async()=>{if(!confirm("Скинути всю статистику угод?"))return;await fetch("/api/act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({what:"resetstats"})});refresh()};
 refresh();setInterval(refresh,3000);
 
 $("scan").onclick=async()=>{

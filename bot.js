@@ -246,6 +246,7 @@ function create(host) {
       if (o && o[k] !== "" && o[k] != null && Number.isFinite(v)) CFG[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], v));
     }
     if (o && o.coin != null) { const c = String(o.coin).toUpperCase().replace(/[^A-Z0-9]/g, ""); CFG.coin = !c ? "" : c.endsWith("USDT") ? c : c + "USDT"; }
+    if (o && o.stab != null) { CFG.stab = String(o.stab) === "1"; for (const k in STC) delete STC[k]; chartCache = null; }
     CFG.mode = "break"; CFG.ma = true; delete CFG.auto;
     lsSet("br.cfg", CFG); pickedAt = 0;
   }
@@ -279,14 +280,21 @@ function create(host) {
   // Supertrend (ATR 10, множник 3) по 1-секундних свічках: 1 вгору, -1 вниз, 0 нема даних. Кеш 10 с.
   const STC = {};   /* кеш 3 с: свічки секундні */
   function supertrend(k) {   // k = [[time, high, low, close]], старі → нові; повертає [{t, v, dir}] (v = лінія, dir 1/-1)
-    const P = 10, M = 3, out = []; let atr = 0, fu = 0, fl = 0, dir = 1;
+    /* мега-стабілізація: довший ATR (30), ширші смуги (×5) і розворот лише після 3 закриттів підряд за смугою */
+    const P = CFG.stab ? 30 : 10, M = CFG.stab ? 5 : 3, NEED = CFG.stab ? 3 : 1, out = [];
+    let atr = 0, fu = 0, fl = 0, dir = 1, cnt = 0;
     for (let n = 0; n < k.length; n++) {
       const [t, h, l, cl] = k[n], pc = n ? k[n - 1][3] : cl, tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
       atr = n < P ? (atr * n + tr) / (n + 1) : (atr * (P - 1) + tr) / P;
       const mid = (h + l) / 2, bu = mid + M * atr, bl = mid - M * atr;
       fu = n && !(bu < fu || pc > fu) ? fu : bu;
       fl = n && !(bl > fl || pc < fl) ? fl : bl;
-      if (n >= P) { dir = dir === 1 ? (cl < fl ? -1 : 1) : (cl > fu ? 1 : -1); out.push({ t, v: dir === 1 ? fl : fu, dir }); }
+      if (n >= P) {
+        const against = dir === 1 ? cl < fl : cl > fu;
+        cnt = against ? cnt + 1 : 0;
+        if (cnt >= NEED) { dir = -dir; cnt = 0; }
+        out.push({ t, v: dir === 1 ? fl : fu, dir });
+      }
     }
     return out;
   }
@@ -321,7 +329,7 @@ function create(host) {
     const sym = CFG.coin, secs = { "1s": 1, "5s": 5, "15s": 15 }[String(tf)];
     const interval = secs ? String(tf) : ["1", "5", "15", "60"].includes(String(tf)) ? String(tf) : "1";
     if (!sym) return { sym: "" };
-    const key = sym + interval;
+    const key = sym + interval + (CFG.stab ? "s" : "");
     if (chartCache && chartCache.key === key && now() - chartCache.at < (secs ? 700 : 2000)) return chartCache.data;
     const q = { category: "linear", symbol: sym };
     if (!acct || acct.sym !== sym || now() - acct.at >= 3000) acct = { sym, at: now(), data: await Promise.all([

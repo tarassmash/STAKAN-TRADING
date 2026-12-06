@@ -7,7 +7,7 @@ h1{font-size:20px;margin:4px 0}.mut{color:#8b90a0}.up{color:#22c55e}.dn{color:#e
 label{display:inline-block;margin:0 8px 8px 0;font-size:13px;color:#8b90a0}select{display:block;padding:8px;border-radius:8px;border:1px solid #333;background:#0f1115;color:#fff;font-size:16px}input{display:block;width:90px;padding:8px;border-radius:8px;border:1px solid #333;background:#0f1115;color:#fff;font-size:16px}
 button{padding:12px 20px;border:0;border-radius:10px;font-size:16px;color:#fff;margin-right:8px}#start{background:#16a34a}#stop{background:#dc2626}button:disabled{opacity:.4}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;text-align:right;border-bottom:1px solid #242833;white-space:nowrap}td:first-child,th:first-child{text-align:left}
-#chart{height:460px}.tf button{padding:6px 12px;font-size:13px;background:#242833}.tf button.on{background:#2563eb}
+#chart{height:460px}.tf button{padding:6px 12px;font-size:13px;background:#242833}.tf button.on{background:#2563eb}.tf button.ind:not(.on){opacity:.4;text-decoration:line-through}
 #log div{font-size:13px;padding:2px 0}
 </style></head><body>
 <h1>Щукин · пробій / відскок</h1>
@@ -22,7 +22,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
 <div class="box"><button id="scan" style="background:#7c3aed">🔍 Знайти тренд</button><div id="sres" class="mut"></div></div>
-<div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1s">1с</button><button data-tf="5s">5с</button><button data-tf="15s">15с</button><button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
+<div class="box"><div class="tf"><b id="csym"></b> <button data-tf="1s">1с</button><button data-tf="5s">5с</button><button data-tf="15s">15с</button><button data-tf="1" class="on">1м</button><button data-tf="5">5м</button><button data-tf="15">15м</button><button data-tf="60">1г</button> <button id="i_m9" class="ind on" style="color:#facc15">МА9</button><button id="i_m12" class="ind on" style="color:#38bdf8">МА12</button><button id="i_st" class="ind on" style="color:#22c55e">Supertrend</button><button id="stab">🛡 Мега-стабілізація ST</button> <span id="cmsg" class="mut"></span></div><div id="chart"></div></div>
 <div class="box"><table><thead><tr><th>Монета</th><th>Ціна</th><th>Тригер BUY</th><th>Тригер SELL</th><th>Позиція</th><th>P&amp;L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="box"><button id="test" style="background:#2563eb">Тест на історії (7 днів)</button><div id="tres" class="mut"></div></div>
 <div class="box" id="log"></div>
@@ -36,6 +36,7 @@ async function refresh(){
     const S=await (await fetch("/api/state",{cache:"no-store"})).json(), B=S.bot;
     if(!filled){for(const k in F)$(F[k]).value=k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):B.cfg[k];filled=true}
     $("top").innerHTML=`${B.running?'<span class="up">ПРАЦЮЄ</span>':'<span class="dn">СТОП</span>'} · баланс ${S.acc.equity==null?"—":S.acc.equity.toFixed(2)} · результат ${B.stat.realized>=0?"+":""}${B.stat.realized.toFixed(2)} USDT · плюс ${B.stat.wins} / мінус ${B.stat.losses}${B.err||S.acc.err?'<br><span class="dn">'+esc(B.err||S.acc.err)+'</span>':""}`;
+    {const on=!!B.cfg.stab,b=$("stab");b.dataset.on=on?"1":"0";b.classList.toggle("on",on);b.textContent=(on?"✅ ":"")+"🛡 Мега-стабілізація ST"+(on?" (УВІМК)":"")}
     $("start").disabled=B.running;$("stop").disabled=!B.running;
     $("rows").innerHTML=B.rows.map(r=>{const p=r.pos[0];return `<tr><td>${esc(r.sym.replace(/USDT$/,""))}</td><td>${r.last}</td><td>${r.up||"—"}</td><td>${r.dn||"—"}${r.ma===1?" ⬆ тренд":r.ma===-1?" ⬇ тренд":r.st!==undefined?" · МА "+(r.m9>0?"⬆":r.m9<0?"⬇":"–")+" ST "+(r.st>0?"⬆":r.st<0?"⬇":"–")+" не збігаються":""}</td><td>${r.pos.map(p=>`<span class="${p.side==="Buy"?"up":"dn"}">${p.side==="Buy"?"лонг":"шорт"} ${p.avg}</span><br><span class="mut">тейк ${p.tp} · стоп ${p.sl}</span>`).join("<br>")||"—"}</td><td class="${p&&p.upnl<0?"dn":"up"}">${p?r.pos.reduce((a,x)=>a+x.upnl,0).toFixed(3):""}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">Натисніть СТАРТ</td></tr>';
     $("log").innerHTML=B.log.slice(0,60).map(l=>`<div class="${l[2]==="err"?"dn":""}"><span class="mut">${new Date(l[0]).toLocaleTimeString()}</span> ${esc(l[1])}</div>`).join("");
@@ -117,6 +118,9 @@ async function drawChart(){
     if(shown!==D.sym+D.tf){shown=D.sym+D.tf;chart.timeScale().setVisibleLogicalRange({from:D.candles.length-90,to:D.candles.length+5})}
   }catch(e){$("cmsg").textContent="немає зв'язку"}finally{busyC=false}
 }
+const IND={i_m9:()=>[m9],i_m12:()=>[m12],i_st:()=>[stU,stD]};
+Object.keys(IND).forEach(id=>$(id).onclick=()=>{const b=$(id);b.classList.toggle("on");IND[id]().forEach(s=>s&&s.applyOptions({visible:b.classList.contains("on")}))});
+$("stab").onclick=async()=>{const on=$("stab").dataset.on==="1";await fetch("/api/act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({what:"save",cfg:{stab:on?"0":"1"}})});$("stab").dataset.on=on?"0":"1";$("stab").classList.toggle("on",!on);$("stab").textContent=(on?"":"✅ ")+"🛡 Мега-стабілізація ST"+(on?"":" (УВІМК)");drawChart()};
 document.querySelectorAll("[data-tf]").forEach(b=>b.onclick=()=>{tf=b.dataset.tf;document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("on",x===b));drawChart()});
 drawChart();let beat=0;setInterval(()=>{if(tf.endsWith("s")||++beat%3===0)drawChart()},1000);
 </script></body></html>

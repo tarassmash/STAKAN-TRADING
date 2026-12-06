@@ -225,8 +225,8 @@ function create(host) {
           for (const o of mine) if (o.reduceOnly && RE_X.test(o.orderLinkId) && !pos.some(p => p.side !== o.side)) await cancel(sym, o.orderId);
           if (pos.length || !running || !coins.includes(sym)) { for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId); }
           else {
-            const dir = CFG.ma ? await maDir(sym) : 2;   /* 2 = фільтр вимкнено */
-            row.ma = dir;
+            const ma = await maDir(sym), st = await superDir(sym), dir = ma === st ? ma : 0;   /* входжу тільки коли МА 9/12 і Supertrend в один бік */
+            row.ma = dir; row.st = st; row.m9 = ma;
             for (const [side, ok] of [["Buy", dir === 2 || dir === 1], ["Sell", dir === 2 || dir === -1]]) {
               if (ok) row[side === "Buy" ? "up" : "dn"] = await arm(sym, px, side, mine);
               else for (const o of mine) if (o.side === side && RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId);
@@ -256,7 +256,7 @@ function create(host) {
     try { await inst(CFG.coin); } catch (e) { throw new Error("Немає такої монети на Bybit: " + CFG.coin); }
     coins = coins.filter(c => OPEN[c + "|Buy"] || OPEN[c + "|Sell"]);
     running = true; lsSet("br.run", true); pickedAt = 0;
-    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · ПРОБІЙ по МА 9/12 за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}% · трейлінг ${CFG.trail || "вимк"}${CFG.trail ? "%" : ""}`, "ok");
+    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · ПРОБІЙ по МА 9/12 + Supertrend за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}% · трейлінг ${CFG.trail || "вимк"}${CFG.trail ? "%" : ""}`, "ok");
     tick().catch(() => {});
     return "Запущено";
   }
@@ -275,6 +275,28 @@ function create(host) {
     if (c.length < 12) return 0;
     const avg = n => c.slice(-n).reduce((a, b) => a + b, 0) / n, a = avg(9), b = avg(12);
     return a > b ? 1 : a < b ? -1 : 0;
+  }
+  // Supertrend (ATR 10, множник 3) по 1-хв свічках: 1 вгору, -1 вниз, 0 нема даних. Кеш 10 с.
+  const STC = {};
+  async function superDir(sym) {
+    const c = STC[sym];
+    if (c && now() - c.at < 10000) return c.v;
+    const k = ((await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: 200 } })).list || []).map(x => [+x[2], +x[3], +x[4]]).reverse();   /* high, low, close */
+    let v = 0;
+    if (k.length >= 40) {
+      const P = 10, M = 3; let atr = 0, fu = 0, fl = 0, dir = 1;
+      for (let n = 0; n < k.length; n++) {
+        const [h, l, cl] = k[n], pc = n ? k[n - 1][2] : cl, tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+        atr = n < P ? (atr * n + tr) / (n + 1) : (atr * (P - 1) + tr) / P;
+        const mid = (h + l) / 2, bu = mid + M * atr, bl = mid - M * atr;
+        fu = n && !(bu < fu || pc > fu) ? fu : bu;
+        fl = n && !(bl > fl || pc < fl) ? fl : bl;
+        if (n >= P) dir = dir === 1 ? (cl < fl ? -1 : 1) : (cl > fu ? 1 : -1);
+      }
+      v = dir;
+    }
+    STC[sym] = { at: now(), v };
+    return v;
   }
   async function secondCandles(sym, sec) {
     const r = (await bx("/v5/market/recent-trade", { query: { category: "linear", symbol: sym, limit: 1000 } })).list || [];

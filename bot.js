@@ -101,7 +101,7 @@ function create(host) {
   // пробій: умовні Buy Stop Limit над максимумом і Sell Stop Limit під мінімумом за CFG.look хвилин (баланс не резервують)
   async function arm(sym, last, side, mineOrders) {
     // пробій: BUY над максимумом, SELL під мінімумом; відскок: навпаки — BUY під мінімумом, SELL над максимумом
-    const fade = CFG.mode === "fade" && !CFG.ma, d = side === "Buy" ? 1 : -1, up = (side === "Buy") !== fade, i = await inst(sym);
+    const fade = false, d = side === "Buy" ? 1 : -1, up = (side === "Buy") !== fade, i = await inst(sym);
     const list = mineOrders.filter(o => o.side === side && !o.reduceOnly && RE_E.test(o.orderLinkId || ""));
     for (const o of list.slice(1)) await cancel(sym, o.orderId);
     let cur = list[0];
@@ -186,63 +186,6 @@ function create(host) {
     delete OPEN[sym + "|" + side]; delete STOPPING[sym + "|" + side]; delete PEAK[sym + "|" + side]; lsSet("br.peak", PEAK); save();
   }
 
-  let AUTO = !!lsGet("br.auto", false), autoCur = lsGet("br.autocur", "break"), pend = null, autoAt = 0, autoLast = 0, autoWant = null, autoOff = false, autoBusy = false;
-  const GRID = require("./grid").create({ priv, post, cancel, inst, rnd, prepare, idx, bx, lsGet, lsSet, log, errLog, short, now });
-  async function gridStart(b) {
-    if (!keys()) throw new Error("Немає ключів Bybit");
-    setCfg({ coin: (b.cfg || {}).coin });
-    if (!CFG.coin) throw new Error("Впишіть монету в поле «Монета»");
-    const sym = CFG.coin;
-    if (OPEN[sym + "|Buy"] || OPEN[sym + "|Sell"]) throw new Error("Пробійний бот ще має позицію на " + short(sym));
-    AUTO = false; lsSet("br.auto", false);
-    running = false; lsSet("br.run", false);
-    for (let k = 0; busy && k < 50; k++) await sleep(200);
-    coins = coins.filter(c => c !== sym); save();
-    await GRID.start(sym, b.grid);
-    GRID.tick().catch(() => {});
-    return "Сітку розкинуто";
-  }
-  // АВТО: раз на 30 с дивлюсь на останню годину (1 хв свічки) і вибираю режим; перемикаю не частіше ніж раз на 5 хв
-  async function regime(sym) {
-    const k = ((await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: 60 } })).list || []).reverse();
-    if (k.length < 50) return null;
-    const c = k.map(x => +x[4]);
-    let path = 0; for (let n = 1; n < c.length; n++) path += Math.abs(c[n] - c[n - 1]);
-    const move = (c[c.length - 1] / c[0] - 1) * 100, eff = path ? Math.abs(c[c.length - 1] - c[0]) / path : 0;
-    const r = chop(k, 0.3), mean = c.reduce((a, b) => a + b, 0) / c.length;
-    const mode = CFG.ma ? "break" : eff >= 0.4 && Math.abs(move) >= 0.6 ? "break" : (eff < 0.25 && r.swings >= 6 && r.range < 2.5 ? "grid" : "fade");
-    return { mode, dir: c[c.length - 1] <= mean ? 1 : 2, info: `рух ${move.toFixed(2)}% · рівність ${Math.round(eff * 100)}% · ходів ${r.swings} · діапазон ${r.range}%` };
-  }
-  const NAME = { break: "ПРОБІЙ", fade: "ВІДСКОК", grid: "СІТКА" };
-  async function autoStep() {
-    if (!AUTO || autoBusy || !keys() || !CFG.coin) return;
-    autoBusy = true;
-    try {
-      const sym = CFG.coin;
-      if (autoCur === "grid" && !GRID.sym()) {   // сітка закінчилась
-        if (!autoOff) { AUTO = false; lsSet("br.auto", false); log("АВТО вимкнено: сітку закрито стопом. Запустіть знову, коли захочете.", "err"); return; }
-        autoOff = false; autoCur = pend && pend !== "grid" ? pend : "break"; CFG.mode = autoCur; lsSet("br.cfg", CFG); lsSet("br.autocur", autoCur);
-        pend = null; autoLast = now(); running = true; lsSet("br.run", true); pickedAt = 0;
-        log(`АВТО: тепер ${NAME[autoCur]}`, "ok"); return;
-      }
-      if (now() - autoAt >= 30000) { autoAt = now(); autoWant = await regime(sym); }
-      if (!pend && autoWant && autoWant.mode !== autoCur && now() - autoLast >= 300000) { pend = autoWant.mode; log(`АВТО: ${NAME[autoCur]} → ${NAME[pend]} (${autoWant.info})`, "ok"); }
-      if (!pend) return;
-      if (autoCur === "grid") { if (!autoOff) { await GRID.off(); autoOff = true; } return; }
-      if (pend === "grid") {
-        running = false; lsSet("br.run", false);   // нові входи пробійного бота знімаються; чекаю, поки закриється позиція
-        if (OPEN[sym + "|Buy"] || OPEN[sym + "|Sell"]) return;
-        coins = coins.filter(c => c !== sym); lsSet("br.coins", coins);
-        try { await GRID.start(sym, { dir: autoWant ? autoWant.dir : 1 }); } catch (e) { errLog("autogrid", "АВТО: сітку поки не запустити — " + e.message); return; }
-        autoCur = "grid"; lsSet("br.autocur", autoCur); pend = null; autoLast = now(); GRID.tick().catch(() => {});
-        return;
-      }
-      CFG.mode = pend; lsSet("br.cfg", CFG); autoCur = pend; lsSet("br.autocur", autoCur); pend = null; autoLast = now(); pickedAt = 0;
-      log(`АВТО: тепер ${NAME[autoCur]}`, "ok");
-    } catch (e) { errLog("auto", "АВТО: " + e.message); } finally { autoBusy = false; }
-  }
-  async function gridOff() { await GRID.off(); GRID.tick().catch(() => {}); return "Сітку прибираю"; }
-
   async function tick() {
     if (busy || !keys()) return; busy = true;
     try {
@@ -256,7 +199,7 @@ function create(host) {
         cleaned = true;
       }
       if (running && (!pickedAt || !coins.length)) await pick(positions, orders);
-      const syms = [...new Set([...coins, ...Object.keys(OPEN).map(k => k.split("|")[0])])].filter(x => x !== GRID.sym());
+      const syms = [...new Set([...coins, ...Object.keys(OPEN).map(k => k.split("|")[0])])];
       if (!syms.length) { VIEW.rows = []; return; }
       const tk = await bx("/v5/market/tickers", { query: { category: "linear" } });
       const last = {}, quote = {}; for (const x of tk.list || []) { last[x.symbol] = +x.lastPrice; quote[x.symbol] = { bid: +x.bid1Price, ask: +x.ask1Price }; }
@@ -303,25 +246,21 @@ function create(host) {
       if (o && o[k] !== "" && o[k] != null && Number.isFinite(v)) CFG[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], v));
     }
     if (o && o.coin != null) { const c = String(o.coin).toUpperCase().replace(/[^A-Z0-9]/g, ""); CFG.coin = !c ? "" : c.endsWith("USDT") ? c : c + "USDT"; }
-    if (o && o.ma != null) CFG.ma = String(o.ma) === "1";
-    if (o && o.mode != null) { CFG.auto = o.mode === "auto"; if (!CFG.auto) CFG.mode = o.mode === "fade" ? "fade" : "break"; }
+    CFG.mode = "break"; CFG.ma = true; delete CFG.auto;
     lsSet("br.cfg", CFG); pickedAt = 0;
   }
   async function start(cfg) {
     if (!keys()) return "Немає BYBIT_API_KEY / BYBIT_API_SECRET";
-    if (GRID.sym()) throw new Error("Спочатку «Прибрати сітку» і дочекайтесь її тейків");
     if (cfg) setCfg(cfg);
     if (!CFG.coin) throw new Error("Впишіть монету в поле «Монета»");
     try { await inst(CFG.coin); } catch (e) { throw new Error("Немає такої монети на Bybit: " + CFG.coin); }
     coins = coins.filter(c => OPEN[c + "|Buy"] || OPEN[c + "|Sell"]);
-    AUTO = !!CFG.auto; lsSet("br.auto", AUTO); autoCur = CFG.mode === "fade" ? "fade" : "break"; pend = null; autoAt = 0; autoLast = 0; lsSet("br.autocur", autoCur);
     running = true; lsSet("br.run", true); pickedAt = 0;
-    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · ${CFG.auto ? "АВТО (пробій/відскок/сітка)" : CFG.mode === "fade" ? "ВІДСКОК" : "ПРОБІЙ"} за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}% · трейлінг ${CFG.trail || "вимк"}${CFG.trail ? "%" : ""}`, "ok");
+    log(`СТАРТ: ${short(CFG.coin)} · ${CFG.usdt} USDT на позицію · ПРОБІЙ по МА 9/12 за ${CFG.look} хв · тейк ${CFG.take}% · стоп ${CFG.stop}% · трейлінг ${CFG.trail || "вимк"}${CFG.trail ? "%" : ""}`, "ok");
     tick().catch(() => {});
     return "Запущено";
   }
   async function stop() {
-    AUTO = false; lsSet("br.auto", false);
     running = false; lsSet("br.run", false);
     log("СТОП: заявки входу знімаю. Відкриті позиції лишаються з тейком і стопом.", "ok");
     tick().catch(() => {});
@@ -373,14 +312,11 @@ function create(host) {
     const orders = [...(o1.list || []), ...(o2.list || [])].filter((o, n, a) => a.findIndex(x => x.orderId === o.orderId) === n);
     const lines = [];
     for (const o of orders) {
-      if (o.reduceOnly && !RE_X.test(o.orderLinkId || "") && !/^gr_x/.test(o.orderLinkId || "")) continue;   // стоп біржі беру з позиції
+      if (o.reduceOnly && !RE_X.test(o.orderLinkId || "")) continue;   // стоп біржі беру з позиції
       const trig = +o.triggerPrice || 0, buy = o.side === "Buy";
-      lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : (buy ? "BUY" : "SELL") + (trig ? (CFG.mode === "fade" ? " ВІДСКОК" : " STOP") : " LIMIT") });
+      lines.push({ price: trig || +o.price, kind: o.reduceOnly ? "take" : buy ? "buy" : "sell", title: o.reduceOnly ? "ТЕЙК" : (buy ? "BUY" : "SELL") + (trig ? " STOP" : " LIMIT") });
     }
-    const g = GRID.view(), onGrid = g.on && g.sym === sym;
-    if (onGrid) lines.push({ price: +g.stopLong, kind: "stop", title: "СТОП ЛОНГІВ" }, { price: +g.stopShort, kind: "stop", title: "СТОП ШОРТІВ" });
     for (const x of (p.list || []).filter(x => +x.size > 0)) {
-      if (onGrid) { lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size }); continue; }   /* стоп пробійного бота до сітки не стосується */
       lines.push({ price: +x.avgPrice, kind: "entry", title: (x.side === "Buy" ? "ЛОНГ " : "ШОРТ ") + x.size });
       if (+x.stopLoss) lines.push({ price: +x.stopLoss, kind: "stop", title: "АВАРІЙНИЙ" });
       lines.push({ price: +x.avgPrice * (1 - (x.side === "Buy" ? 1 : -1) * CFG.stop / 100), kind: "stop", title: "СТОП" });
@@ -430,40 +366,6 @@ function create(host) {
     }
     return { list: out.filter(r => Math.abs(r.move) >= 2).sort((a, b) => b.score - a.score).slice(0, 10) };
   }
-  // кандидати для нейтральної сітки: за останню годину багато ходів туди-сюди й мало руху в один бік
-  async function gridScan(stepPct) {
-    const step = Math.max(0.15, Math.min(5, Number(String(stepPct || "").replace(",", ".")) || 0.5));
-    const t = (await bx("/v5/market/tickers", { query: { category: "linear" } })).list || [];
-    const day = x => (+x.highPrice24h - +x.lowPrice24h) / +x.lowPrice24h || 0;
-    const cand = t.filter(x => x.symbol.endsWith("USDT") && +x.turnover24h >= 5e6).sort((a, b) => day(b) - day(a)).slice(0, 100);
-    const out = [];
-    for (let n = 0; n < cand.length; n += 8) {
-      await Promise.all(cand.slice(n, n + 8).map(async (x) => {
-        try {
-          const k = ((await bx("/v5/market/kline", { query: { category: "linear", symbol: x.symbol, interval: "1", limit: 60 } })).list || []).reverse();
-          const r = chop(k, step);
-          if (r) out.push(Object.assign({ sym: x.symbol, turn: Math.round(+x.turnover24h / 1e6) }, r));
-        } catch (e) { /* пропускаю монету */ }
-      }));
-    }
-    return { step, list: out.filter(r => r.swings >= 3 && Math.abs(r.move) <= r.range / 2).sort((a, b) => b.score - a.score).slice(0, 10) };
-  }
-  function chop(k, step) {   // swings = ходи туди або назад розміром не менше кроку (по цінах закриття 1 хв)
-    if (k.length < 50) return null;
-    const c = k.map(x => +x[4]), hi = Math.max(...k.map(x => +x[2])), lo = Math.min(...k.map(x => +x[3]));
-    let dir = 0, ext = c[0], swings = 0;
-    let low = c[0], high = c[0];
-    for (const p of c) {
-      if (!dir) {   // перший хід
-        low = Math.min(low, p); high = Math.max(high, p);
-        if ((p / low - 1) * 100 >= step) { dir = 1; ext = p; swings++; }
-        else if ((p / high - 1) * 100 <= -step) { dir = -1; ext = p; swings++; }
-      } else if (dir * (p - ext) > 0) ext = p;
-      else if (-dir * (p / ext - 1) * 100 >= step) { dir = -dir; ext = p; swings++; }
-    }
-    const range = (hi / lo - 1) * 100, move = (c[c.length - 1] / c[0] - 1) * 100;
-    return { swings, range: +range.toFixed(2), move: +move.toFixed(2), score: +(swings * (1 - Math.min(1, Math.abs(move) / (range || 1)))).toFixed(2) };
-  }
   function trend(c) {
     if (c.length < 40) return null;
     const move = (c[c.length - 1] / c[0] - 1) * 100, d = move >= 0 ? 1 : -1;
@@ -476,10 +378,10 @@ function create(host) {
     const eff = path ? Math.abs(c[c.length - 1] - c[0]) / path : 0;   // 1 = рівно в один бік
     return { move: +move.toFixed(2), back: +back.toFixed(2), eff: +eff.toFixed(2), score: +(Math.abs(move) * eff / (1 + back)).toFixed(3) };
   }
-  const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG, grid: GRID.view(), auto: { on: AUTO, cur: autoCur, pend, info: autoWant ? autoWant.info : "" } });
+  const view = () => ({ running, cfg: CFG, stat: ST, rows: VIEW.rows, err: VIEW.err, log: LOG });
 
-  const timer = setInterval(() => { tick().catch(() => {}); if (keys()) { GRID.tick().catch(() => {}); autoStep().catch(() => {}); } }, TICK_MS);
+  const timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
   if (timer.unref && process.env.BOT_UNREF) timer.unref();
-  return { start, stop, setCfg, view, tick, chart, backtest, scan, gridScan, gridStart, gridOff, gridTick: () => GRID.tick(), autoStep };
+  return { start, stop, setCfg, view, tick, chart, backtest, scan };
 }
 module.exports = { create };

@@ -108,8 +108,6 @@ async function act(b) {
   const what = String(b.what || "");
   if (what === "start") return await BOT.start(b.cfg);
   if (what === "stop") return await BOT.stop();
-  if (what === "grid") return await BOT.gridStart(b);
-  if (what === "gridoff") return await BOT.gridOff();
   if (what === "save") { BOT.setCfg(b.cfg); return "Збережено"; }
   return "невідома команда";
 }
@@ -135,9 +133,6 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/api/state") return json(200, state());
     if (url.pathname === "/api/scan") {
       try { return json(200, await BOT.scan()); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
-    }
-    if (url.pathname === "/api/gridscan") {
-      try { return json(200, await BOT.gridScan(url.searchParams.get("step"))); } catch (e) { return json(200, { error: String(e && e.message || e) }); }
     }
     if (url.pathname === "/api/test") {
       try { return json(200, await BOT.backtest(url.searchParams.get("coin"))); } catch (e) { return json(200, { error: String(e && e.message || e) }); }

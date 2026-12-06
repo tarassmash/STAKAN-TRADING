@@ -13,7 +13,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <h1>Щукин · пробій / відскок</h1>
 <div id="top" class="mut">…</div>
 <div class="box">
-<label>Режим<select id="mode"><option value="break">Пробій</option><option value="fade">Відскок</option></select></label>
+<label>Режим<select id="mode"><option value="break">Пробій</option><option value="fade">Відскок</option><option value="auto">АВТО (пробій / відскок / сітка)</option></select></label>
 <label>Монета<input id="coin" placeholder="напр. EVAA" autocapitalize="characters" autocomplete="off"></label>
 <label>USDT на позицію<input id="usdt" inputmode="decimal"></label>
 <label>Пробій за, хв<input id="look" inputmode="numeric"></label>
@@ -22,6 +22,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;t
 <label>Трейлінг % (0 = вимк)<input id="trail" inputmode="decimal"></label>
 <div><button id="start">СТАРТ</button><button id="stop">СТОП</button></div>
 </div>
+<div id="ainfo" class="mut"></div>
 <div class="box"><b>Сітка мікротейків</b> <span class="mut">(монета з поля вгорі; пробійний бот при цьому стає на СТОП)</span><br>
 <label>Рівнів<input id="g_levels" inputmode="numeric"></label>
 <label>Крок = тейк %<input id="g_step" inputmode="decimal"></label>
@@ -46,8 +47,9 @@ const G=["levels","step","usdt","stop","follow","dir"];
 async function refresh(){
   try{
     const S=await (await fetch("/api/state",{cache:"no-store"})).json(), B=S.bot;
-    if(!filled){for(const k in F)$(F[k]).value=k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):k==="mode"?B.cfg.mode||"break":B.cfg[k];filled=true}
+    if(!filled){for(const k in F)$(F[k]).value=k==="coin"?String(B.cfg.coin||"").replace(/USDT$/,""):k==="mode"?(B.cfg.auto?"auto":B.cfg.mode||"break"):B.cfg[k];filled=true}
     $("top").innerHTML=`${B.running?'<span class="up">ПРАЦЮЄ</span>':'<span class="dn">СТОП</span>'} · баланс ${S.acc.equity==null?"—":S.acc.equity.toFixed(2)} · результат ${B.stat.realized>=0?"+":""}${B.stat.realized.toFixed(2)} USDT · плюс ${B.stat.wins} / мінус ${B.stat.losses}${B.err||S.acc.err?'<br><span class="dn">'+esc(B.err||S.acc.err)+'</span>':""}`;
+    const au=B.auto;$("ainfo").textContent=au&&au.on?`АВТО: зараз ${{break:"ПРОБІЙ",fade:"ВІДСКОК",grid:"СІТКА"}[au.cur]}${au.pend?" → "+{break:"ПРОБІЙ",fade:"ВІДСКОК",grid:"СІТКА"}[au.pend]+" (чекаю)":""} · ${au.info}`:"";
     const g=B.grid;
     if(!gfilled){for(const k of G)$("g_"+k).value=g.cfg[k];gfilled=true}
     $("gon").disabled=g.on;$("goff").disabled=!g.active;

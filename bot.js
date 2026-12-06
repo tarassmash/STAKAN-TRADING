@@ -276,8 +276,8 @@ function create(host) {
     const avg = n => c.slice(-n).reduce((a, b) => a + b, 0) / n, a = avg(9), b = avg(12);
     return a > b ? 1 : a < b ? -1 : 0;
   }
-  // Supertrend (ATR 10, множник 3) по 1-хв свічках: 1 вгору, -1 вниз, 0 нема даних. Кеш 10 с.
-  const STC = {};
+  // Supertrend (ATR 10, множник 3) по 1-секундних свічках: 1 вгору, -1 вниз, 0 нема даних. Кеш 10 с.
+  const STC = {};   /* кеш 3 с: свічки секундні */
   function supertrend(k) {   // k = [[time, high, low, close]], старі → нові; повертає [{t, v, dir}] (v = лінія, dir 1/-1)
     const P = 10, M = 3, out = []; let atr = 0, fu = 0, fl = 0, dir = 1;
     for (let n = 0; n < k.length; n++) {
@@ -293,8 +293,8 @@ function create(host) {
   const minuteKlines = async (sym) => ((await bx("/v5/market/kline", { query: { category: "linear", symbol: sym, interval: "1", limit: 200 } })).list || []).map(x => [+x[0], +x[2], +x[3], +x[4]]).reverse();
   async function superDir(sym) {
     const c = STC[sym];
-    if (c && now() - c.at < 10000) return c.v;
-    const k = await minuteKlines(sym), st = k.length >= 40 ? supertrend(k) : [];
+    if (c && now() - c.at < 3000) return c.v;
+    const k = (await secondCandles(sym, 1)).map(x => [x[0], x[2], x[3], x[4]]), st = k.length >= 40 ? supertrend(k) : [];   /* 1-секундні свічки, як на графіку */
     const v = st.length ? st[st.length - 1].dir : 0;
     STC[sym] = { at: now(), v };
     return v;
@@ -352,7 +352,7 @@ function create(host) {
       candles,
       lines: lines.filter(l => l.price > 0),
       ma9: sma(candles, 9), ma12: sma(candles, 12),
-      st: (await minuteKlines(sym).then(k => supertrend(k)).catch(() => [])).map(x => [x.t, x.v, x.dir]),
+      st: supertrend(candles.map(x => [x[0], x[2], x[3], x[4]])).map(x => [x.t, x.v, x.dir]),   /* на тому ж таймфреймі, що й свічки */
       fills: (e.list || []).filter(x => (x.execType || "Trade") === "Trade").map(x => [+x.execTime, x.side, +x.execPrice]).reverse(),
     };
     chartCache = { key, at: now(), data };

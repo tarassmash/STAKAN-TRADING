@@ -262,7 +262,22 @@ function create(host) {
             row.pos.push({ side: p.side, size: +p.size, avg: +p.avgPrice, upnl: +p.unrealisedPnl || 0, tp: m.tp, sl: m.sl });
           }
           for (const o of mine) if (o.reduceOnly && RE_X.test(o.orderLinkId) && !pos.some(p => p.side !== o.side)) await cancel(sym, o.orderId);
-          if (pos.length || !running || !coins.includes(sym)) { for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly) await cancel(sym, o.orderId); }
+          if (pos.length || !running || !coins.includes(sym)) {
+            for (const o of mine) {
+              if (!RE_E.test(o.orderLinkId) || o.reduceOnly) continue;
+              /* позиція ще добирається: частково виконану заявку входу лишаю до 90 с, а в режимі Supertrend тягну за ціною */
+              const key = sym + "|" + o.side, p = pos.find(x => x.side === o.side), fill = /^(New|PartiallyFilled)$/.test(o.orderStatus || "");
+              if (running && p && fill && !STOPPING[key] && OPEN[key] && now() - OPEN[key].at < 90000) {
+                const q = quote[sym] || {}, raw = o.side === "Buy" ? q.bid : q.ask, i = await inst(sym);
+                if (CFG.entry === "st" && raw > 0) {
+                  const price = rnd(raw, i.tick, o.side === "Sell");
+                  if (Math.abs(+o.price - +price) >= +i.tick / 2) { try { await post("/v5/order/amend", { category: "linear", symbol: sym, orderId: o.orderId, price }); } catch (e) { /* виконалась */ } }
+                }
+                continue;
+              }
+              await cancel(sym, o.orderId);
+            }
+          }
           else if (CFG.entry === "st") {
             const sd = await superDir(sym); row.ma = sd; row.st = sd;
             for (const o of mine) if (RE_E.test(o.orderLinkId) && !o.reduceOnly && o.side !== (sd > 0 ? "Buy" : "Sell")) await cancel(sym, o.orderId);
